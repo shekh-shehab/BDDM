@@ -76,6 +76,23 @@ object HlsParser {
         parseMaster(text, baseUrl) + parseAudioAndSubs(text, baseUrl)
 
     /** Total duration of a media playlist in seconds. */
+    /** Make every URI in a playlist absolute so a saved copy still points at the site. */
+    fun absolutize(text: String, baseUrl: String): String =
+        text.lines().joinToString("\n") { line ->
+            val t = line.trim()
+            when {
+                t.isEmpty() -> line
+                t.startsWith("#") && t.contains("URI=") ->
+                    line.replace(Regex("""URI="([^"]+)"""")) { m ->
+                        val rel = m.groupValues[1]
+                        val abs = if (rel.startsWith("http://") || rel.startsWith("https://")) rel else resolve(baseUrl, rel)
+                        "URI=\"$abs\""
+                    }
+                t.startsWith("#") || t.startsWith("http://") || t.startsWith("https://") -> line
+                else -> resolve(baseUrl, t)
+            }
+        }.let { if (text.endsWith("\n")) it + "\n" else it }
+
     fun mediaDuration(text: String): Double =
         Regex("""#EXTINF:\s*([\d.]+)""").findAll(text).sumOf { it.groupValues[1].toDoubleOrNull() ?: 0.0 }
 
@@ -238,6 +255,8 @@ object MediaGrouping {
     }
 
     fun group(items: List<DetectedMedia>, hideSmall: Boolean): List<MediaGroup> {
+        // Item 131: if we already have the real m3u8/mp4, don't also offer the embed page.
+        val items = BrowserAuth.preferCapturedStreams(items)
         // Variant / audio / subtitle playlists already listed on a master are hidden.
         val absorbed = HashSet<String>()
         for (m in items) {
@@ -396,15 +415,10 @@ object MediaGrouping {
         MediaSort.NEWEST -> groups.sortedByDescending { it.at }
     }
 
-    /** Item 40: "Page title 720p.mp4" instead of "index.mp4" or a random hash. */
+    /** Item 40 / 127: a readable name from the page title, plus a short id from the link when one is available. */
     fun fileNameFor(title: String, url: String, height: Int): String {
         val ext = MediaClassifier.extension(url).ifBlank { "mp4" }
-        val urlName = url.substringBefore('?').substringAfterLast('/')
-        val base = YtDlpNames.safe(title).let { t ->
-            if (t.isBlank() || t.equals(urlName, true) || t.startsWith("http")) YtDlpNames.safe(urlName.substringBeforeLast('.')) else t
-        }.ifBlank { "video" }
-        val q = if (height > 0 && !base.contains("${height}p")) " ${qualityLabel(height)}" else ""
-        return "$base$q.$ext"
+        return UniqueFileNames.suggested(title, url, height, ext)
     }
 
     fun formatDuration(sec: Double): String {

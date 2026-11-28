@@ -18,16 +18,13 @@ object Downloads {
      */
     fun startHttp(url: String, later: Boolean, fileName: String = "", headers: Map<String, String> = emptyMap(), ctx: Context = com.shekh.bddm.BDDMApp.instance): String? {
         val direct = GoogleDrive.directUrl(url.trim())
-        val h = HashMap(headers.filterValues { it.isNotBlank() })
-        if (!h.containsKey("Cookie")) {
-            try { CookieManager.getInstance().getCookie(direct)?.let { if (it.isNotBlank()) h["Cookie"] = it } } catch (_: Throwable) {}
-        }
-        if (!h.containsKey("User-Agent")) {
-            try { h["User-Agent"] = FilterEngine.chromeLikeUa(WebSettings.getDefaultUserAgent(ctx)) } catch (_: Throwable) {}
-        }
+        val page = headers["Referer"].orEmpty()
+        val h = HashMap(BrowserAuth.complete(direct, page, headers))
+        val dir = java.io.File(com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath)
+        val unique = if (fileName.isNotBlank()) UniqueFileNames.allocate(dir, fileName) else fileName
         val id = try {
-            EngineHolder.engine?.addWithHeaders(direct, com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath,
-                fileName, org.json.JSONObject(h as Map<*, *>).toString())
+            EngineHolder.engine?.addWithHeaders(direct, dir.absolutePath,
+                unique, org.json.JSONObject(h as Map<*, *>).toString())
         } catch (_: Exception) { null }
         if (id != null) {
             if (later) EngineHolder.engine?.pause(id) else NetworkWatcher.holdIfNeeded(id)
@@ -74,17 +71,22 @@ object Downloads {
             return
         }
         LaterStore.remove(item.url)
-        val i = Intent(ctx, DownloadService::class.java).apply {
-            action = DownloadService.ACTION_VIDEO
-            putExtra(DownloadService.EXTRA_URL, item.url)
-            putExtra(DownloadService.EXTRA_FORMAT, item.qualityId)
-            putExtra(DownloadService.EXTRA_DIR, com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath)
-            putExtra(DownloadService.EXTRA_TITLE, item.title)
-            putExtra(DownloadService.EXTRA_REFERER, item.referer)
-            putExtra(DownloadService.EXTRA_COOKIE, try { CookieManager.getInstance().getCookie(item.url) ?: "" } catch (_: Throwable) { "" })
-            putExtra(DownloadService.EXTRA_UA, try { WebSettings.getDefaultUserAgent(ctx) } catch (_: Throwable) { "" })
-        }
-        ContextCompat.startForegroundService(ctx, i)
+        val dir = java.io.File(com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath)
+        val ext = if (item.qualityId.startsWith("audio:")) "mp3" else "mp4"
+        val headers = BrowserAuth.complete(item.url, item.referer, item.headers)
+        val name = UniqueFileNames.allocate(dir, UniqueFileNames.suggested(item.title, item.url, ext = ext))
+        val jobId = "v" + System.nanoTime().toString(36)
+        VideoJobs.add(
+            VideoJob(
+                id = jobId, url = item.url, title = item.title.ifBlank { name },
+                referer = item.referer.ifBlank { headers["Referer"].orEmpty() }, format = item.qualityId,
+                dir = dir.absolutePath, outputName = name,
+                cookie = headers["Cookie"].orEmpty(),
+                userAgent = headers["User-Agent"].orEmpty(),
+                origin = headers["Origin"].orEmpty(),
+            )
+        )
+        kick(ctx)
     }
 
     /** Reads the available qualities in the background and updates the queued item in place. */

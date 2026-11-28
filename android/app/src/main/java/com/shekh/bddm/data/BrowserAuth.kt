@@ -1,0 +1,199 @@
+package com.shekh.bddm.data
+
+import java.io.File
+import java.net.URL
+
+/**
+ * Item 129: the exact browser session a page was viewed with — cookies for the
+ * page and the media host (including Cloudflare's cf_clearance), the WebView
+ * User-Agent, Referer and Origin — so downloads are not blocked as a bare bot.
+ */
+object BrowserAuth {
+    @Volatile var userAgent: String = ""
+
+    /** Optional override for tests (returns the Cookie header for a URL). */
+    var cookieReader: (String) -> String? = { url ->
+        try { android.webkit.CookieManager.getInstance().getCookie(url) } catch (_: Throwable) { null }
+    }
+
+    fun browserUserAgent(): String = userAgent.trim()
+
+    fun originOf(url: String): String = try {
+        val u = URL(url)
+        if (u.protocol.equals("http", true) || u.protocol.equals("https", true)) {
+            u.protocol.lowercase() + "://" + u.authority
+        } else ""
+    } catch (_: Exception) { "" }
+
+    fun hostOf(url: String): String = try { URL(url).host.orEmpty().lowercase() } catch (_: Exception) { "" }
+
+    fun mergeCookieHeaders(vararg headers: String?): String {
+        val map = LinkedHashMap<String, String>()
+        for (h in headers) {
+            if (h.isNullOrBlank()) continue
+            for (part in h.split(';')) {
+                val kv = part.trim()
+                if (kv.isBlank() || !kv.contains('=')) continue
+                val name = kv.substringBefore('=').trim()
+                val value = kv.substringAfter('=').trim()
+                if (name.isNotBlank()) map[name] = value
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    /** Cookie header that includes cookies for the media URL and the page that opened it. */
+    fun cookieHeader(mediaUrl: String, pageUrl: String = ""): String {
+        val urls = linkedSetOf<String>()
+        if (mediaUrl.startsWith("http")) urls.add(mediaUrl)
+        if (pageUrl.startsWith("http")) {
+            urls.add(pageUrl)
+            originOf(pageUrl).takeIf { it.startsWith("http") }?.let { urls.add("$it/") }
+        }
+        originOf(mediaUrl).takeIf { it.startsWith("http") }?.let { urls.add("$it/") }
+        return mergeCookieHeaders(*urls.map { cookieReader(it) }.toTypedArray())
+    }
+
+    fun netscapeLines(host: String, cookieHeader: String): List<String> {
+        if (host.isBlank() || cookieHeader.isBlank()) return emptyList()
+        val domains = domainForms(host)
+        val out = ArrayList<String>()
+        for (part in cookieHeader.split(';')) {
+            val kv = part.trim()
+            if (!kv.contains('=')) continue
+            val name = kv.substringBefore('=').trim()
+            val value = kv.substringAfter('=').trim()
+            if (name.isBlank()) continue
+            for (d in domains) {
+                val flag = if (d.startsWith(".")) "TRUE" else "FALSE"
+                out.add(listOf(d, flag, "/", "TRUE", "2147483647", name, value).joinToString("\t"))
+            }
+        }
+        return out
+    }
+
+    fun domainForms(host: String): List<String> {
+        val h = host.trim().lowercase().removePrefix(".")
+        if (h.isBlank()) return emptyList()
+        val out = linkedSetOf(h)
+        val parts = h.split('.')
+        if (parts.size >= 3) out.add("." + parts.drop(1).joinToString("."))
+        else if (parts.size == 2) out.add(".$h")
+        return out.toList()
+    }
+
+    /** Writes a Netscape cookie file covering every host in [urls]. Returns null if nothing to write. */
+    fun writeCookiesFile(urls: Collection<String>, dest: File): File? {
+        val lines = ArrayList<String>()
+        lines.add("# Netscape HTTP Cookie File")
+        val seen = HashSet<String>()
+        for (u in urls) {
+            if (!u.startsWith("http")) continue
+            val host = hostOf(u)
+            val header = cookieReader(u) ?: continue
+            for (line in netscapeLines(host, header)) {
+                if (seen.add(line)) lines.add(line)
+            }
+        }
+        if (lines.size <= 1) return null
+        dest.parentFile?.mkdirs()
+        dest.writeText(lines.joinToString("\n") + "\n")
+        return dest
+    }
+
+    fun headers(mediaUrl: String, pageUrl: String, userAgent: String = browserUserAgent()): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        val ua = userAgent.ifBlank { browserUserAgent() }
+        if (ua.isNotBlank()) out["User-Agent"] = ua
+        val referer = pageUrl.takeIf { it.startsWith("http") } ?: ""
+        if (referer.isNotBlank()) out["Referer"] = referer
+        val origin = originOf(referer.ifBlank { mediaUrl })
+        if (origin.isNotBlank()) out["Origin"] = origin
+        val cookie = cookieHeader(mediaUrl, pageUrl)
+        if (cookie.isNotBlank()) out["Cookie"] = cookie
+        return out
+    }
+
+    fun complete(mediaUrl: String, pageUrl: String, existing: Map<String, String>): Map<String, String> {
+        val fresh = headers(mediaUrl, pageUrl, existing["User-Agent"] ?: browserUserAgent())
+        val out = HashMap(fresh)
+        existing.forEach { (k, v) -> if (v.isNotBlank()) out[k] = v }
+        if (out["Cookie"].isNullOrBlank()) cookieHeader(mediaUrl, pageUrl).takeIf { it.isNotBlank() }?.let { out["Cookie"] = it }
+        return out
+    }
+
+    /** True when a title is a random player id or a base64-looking blob, not a readable name. */
+    fun looksLikeCodeTitle(s: String): Boolean {
+        val t = s.trim().substringBefore('?').substringAfterLast('/')
+        if (t.length < 10) return false
+        if (t.any { it.isWhitespace() }) return false
+        if (t.startsWith("http://") || t.startsWith("https://")) return true
+        val body = t.substringBeforeLast('.')
+        val alnum = body.count { it.isLetterOrDigit() }
+        return body.length >= 10 && alnum >= body.length * 9 / 10 && body.any { it.isDigit() } && body.any { it.isLetter() }
+    }
+
+    fun readableTitle(title: String, pageTitle: String, url: String = ""): String {
+        val page = pageTitle.trim()
+        val t = title.trim()
+        if (t.isNotBlank() && !looksLikeCodeTitle(t)) return t
+        if (page.isNotBlank() && !looksLikeCodeTitle(page)) return page
+        val file = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        val stem = file.substringBeforeLast('.')
+        if (stem.isNotBlank() && !looksLikeCodeTitle(stem) && stem.lowercase() !in setOf("master", "index", "playlist", "manifest", "video")) return stem
+        return t.ifBlank { page }.ifBlank { "Video" }
+    }
+
+    fun isPlaylistBody(text: String): Boolean {
+        val s = text.trimStart('\uFEFF', ' ', '\t', '\n', '\r')
+        return s.startsWith("#EXTM3U") || s.contains("#EXT-X-STREAM-INF") || s.contains("#EXTINF:")
+    }
+
+    fun looksBlockedOrExpired(text: String, code: Int = 0): Boolean {
+        if (code in setOf(401, 403, 429, 503)) return true
+        if (isPlaylistBody(text)) return false
+        val l = text.lowercase()
+        return l.contains("cloudflare") || l.contains("cf-browser-verification") ||
+            l.contains("just a moment") || l.contains("attention required") ||
+            l.contains("<html") || l.contains("<!doctype") || text.isBlank()
+    }
+
+    fun staleStreamMessage(): String =
+        "This video link expired or the site blocked the download. Play the video again in the BDDM browser, then download it."
+
+    /**
+     * When the user picked an embed or page URL, use a real m3u8/mp4 captured
+     * from that page if we have one (item 131).
+     */
+    fun preferredStream(items: List<DetectedMedia>, pickedUrl: String): DetectedMedia? {
+        val picked = items.find { it.url == pickedUrl }
+        val real = items.filter { it.kind == MediaKind.DIRECT || it.kind == MediaKind.AUDIO || it.kind == MediaKind.HLS || it.kind == MediaKind.DASH }
+        if (real.isEmpty()) return null
+        val alreadyReal = real.find { it.url == pickedUrl }
+        if (alreadyReal != null) return alreadyReal
+        val samePage = real.filter { m ->
+            val page = picked?.pageUrl ?: pickedUrl
+            m.pageUrl == page || m.pageUrl == pickedUrl || pickedUrl == m.pageUrl
+        }
+        return (samePage.ifEmpty { real }).minByOrNull { rank(it.kind) }
+    }
+
+    /** Hide embed/page fallbacks when a real stream was captured, and fix unreadable titles. */
+    fun preferCapturedStreams(items: List<DetectedMedia>): List<DetectedMedia> {
+        val goodTitle = items.map { it.title }.filter { it.isNotBlank() && !looksLikeCodeTitle(it) }.maxByOrNull { it.length }.orEmpty()
+        fun named(m: DetectedMedia): DetectedMedia {
+            val t = readableTitle(m.title, goodTitle, m.url)
+            return if (t == m.title) m else m.copy(title = t)
+        }
+        val real = items.filter { it.kind == MediaKind.DIRECT || it.kind == MediaKind.AUDIO || it.kind == MediaKind.HLS || it.kind == MediaKind.DASH }
+        if (real.isNotEmpty()) return real.map(::named)
+        return items.map(::named)
+    }
+
+    private fun rank(k: MediaKind) = when (k) {
+        MediaKind.DIRECT -> 0
+        MediaKind.HLS, MediaKind.DASH -> 1
+        MediaKind.AUDIO -> 2
+        else -> 9
+    }
+}

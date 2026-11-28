@@ -13,6 +13,7 @@ import androidx.core.app.ServiceCompat
 import com.shekh.bddm.BDDMApp
 import com.shekh.bddm.MainActivity
 import com.shekh.bddm.R
+import com.shekh.bddm.browser.StreamCatcher
 import com.shekh.bddm.data.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
@@ -28,6 +29,7 @@ class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loopJob: kotlinx.coroutines.Job? = null
     private val videoSlots = Semaphore(2)
+    private val runningIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var pendingVideos = 0
     @Volatile private var inForeground = false
 
@@ -45,20 +47,13 @@ class DownloadService : Service() {
         when (intent?.action) {
             ACTION_VIDEO -> {
                 val url = intent.getStringExtra(EXTRA_URL)
-                if (url != null) {
+                if (url != null && VideoJobs.jobs.value.none { it.url == url && it.active }) {
                     val format = intent.getStringExtra(EXTRA_FORMAT) ?: "best"
                     val dir = intent.getStringExtra(EXTRA_DIR) ?: BDDMApp.instance.prefs.downloadDirFile().absolutePath
                     val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { url }
                     val referer = intent.getStringExtra(EXTRA_REFERER).orEmpty()
-                    val cookie = intent.getStringExtra(EXTRA_COOKIE).orEmpty()
-                    val ua = intent.getStringExtra(EXTRA_UA).orEmpty()
                     val jobId = "v" + System.nanoTime().toString(36)
-                    VideoJobs.add(VideoJob(id = jobId, url = url, title = title, referer = referer, format = format))
-                    pendingVideos++
-                    scope.launch {
-                        try { videoSlots.withPermit { runVideo(jobId, url, format, File(dir), referer, cookie, ua, title) } }
-                        finally { pendingVideos-- }
-                    }
+                    VideoJobs.add(VideoJob(id = jobId, url = url, title = title, referer = referer, format = format, dir = dir))
                 }
             }
             ACTION_CANCEL -> {
@@ -107,6 +102,7 @@ class DownloadService : Service() {
         while (currentCoroutineContext().isActive) {
             EngineHolder.refresh()
             NetworkWatcher.retryFailed()
+            pumpVideos()
             val snap = parseSnap(EngineHolder.snap.value)
             notifyFinished(snap)
             val videos = VideoJobs.jobs.value.filter { it.active }
@@ -215,7 +211,28 @@ class DownloadService : Service() {
         try { NotificationManagerCompat.from(this).notify(id, n) } catch (_: SecurityException) {}
     }
 
-    private suspend fun runVideo(jobId: String, url: String, format: String, dir: File, referer: String, cookie: String, ua: String, title: String) {
+    /** Start any queued video jobs that are not already running. */
+    private fun pumpVideos() {
+        for (job in VideoJobs.jobs.value) {
+            if (job.status != "Queued") continue
+            if (!runningIds.add(job.id)) continue
+            pendingVideos++
+            val j = job
+            scope.launch {
+                try {
+                    val ua = j.userAgent.ifBlank { BrowserAuth.browserUserAgent() }
+                    val cookie = j.cookie.ifBlank { BrowserAuth.cookieHeader(j.url, j.referer) }
+                    val dir = File(j.dir.ifBlank { BDDMApp.instance.prefs.downloadDirFile().absolutePath })
+                    videoSlots.withPermit { runVideo(j.id, j.url, j.format, dir, j.referer, cookie, ua, j.title, j.outputName) }
+                } finally {
+                    runningIds.remove(j.id)
+                    pendingVideos--
+                }
+            }
+        }
+    }
+
+    private suspend fun runVideo(jobId: String, url: String, format: String, dir: File, referer: String, cookie: String, ua: String, title: String, outputName: String = "") {
         if (VideoJobs.get(jobId)?.status == "Cancelled") return
         val maxAttempts = 3
         var attempt = 1
@@ -232,9 +249,18 @@ class DownloadService : Service() {
             }
             var lastUi = 0L
             try {
+                var useUrl = url
+                var useCookie = cookie
+                if (!YtDlp.looksLikeMedia(useUrl) && !YtDlp.isSitePage(useUrl)) {
+                    VideoJobs.update(jobId) { it.copy(message = "Looking for the video on this page…") }
+                    val caught = try { StreamCatcher.capture(useUrl, referer, ua) } catch (_: Throwable) { null }
+                    if (!caught.isNullOrBlank()) {
+                        useUrl = caught
+                        useCookie = BrowserAuth.cookieHeader(useUrl, referer)
+                    }
+                }
                 val limit = try { JSONObject(EngineHolder.settings.value).optLong("httpDownloadLimit", 0) } catch (_: Exception) { 0L }
-                val file = YtDlp.download(url, format, dir, processId = jobId, referer = referer, userAgent = ua, cookie = cookie,
-                    title = title, limitBps = limit) { pct, eta, line ->
+                fun progress(pct: Float, eta: Long, line: String) {
                     val p = YtProgressParser.parse(line)
                     val now = System.currentTimeMillis()
                     if (now - lastUi > 400) {
@@ -250,6 +276,12 @@ class DownloadService : Service() {
                         }
                     }
                 }
+                val file = try {
+                    YtDlp.download(useUrl, format, dir, processId = jobId, referer = referer, userAgent = ua, cookie = useCookie,
+                        title = title, limitBps = limit, outputName = outputName, onProgress = ::progress)
+                } catch (first: Throwable) {
+                    retryViaBrowser(first, jobId, useUrl, format, dir, referer, ua, useCookie, title, outputName, limit, ::progress)
+                }
                 VideoJobs.update(jobId, persistNow = true) {
                     it.copy(status = "Done", percent = 100f, speed = 0.0, eta = 0, file = file.absolutePath,
                         total = if (file.length() > 0) file.length() else it.total,
@@ -260,7 +292,8 @@ class DownloadService : Service() {
                 return
             } catch (t: Throwable) {
                 if (VideoJobs.get(jobId)?.status == "Cancelled") return
-                val msg = (t.message ?: "Download failed").lineSequence().lastOrNull { it.isNotBlank() }?.take(300) ?: "Download failed"
+                val raw = (t.message ?: "Download failed").lineSequence().lastOrNull { it.isNotBlank() }?.take(300) ?: "Download failed"
+                val msg = if (isBlockedDownload(raw)) BrowserAuth.staleStreamMessage() else raw
                 if (attempt < maxAttempts) {
                     // Bug 109: a transient first-attempt failure is retried automatically.
                     attempt++
@@ -280,6 +313,54 @@ class DownloadService : Service() {
         loopJob?.cancel()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun isBlockedDownload(msg: String): Boolean {
+        val m = msg.lowercase()
+        return m.contains("no m3u") || m.contains("m3u header") || m.contains("http error 403") ||
+            m.contains("cloudflare") || m.contains("unsupported url") || m.contains("just a moment")
+    }
+
+    /** Item 129/131: if yt-dlp is blocked, recapture a fresh stream or fetch the playlist through the WebView. */
+    private suspend fun retryViaBrowser(
+        first: Throwable, jobId: String, url: String, format: String, dir: File,
+        referer: String, ua: String, cookie: String, title: String, outputName: String, limit: Long,
+        progress: (Float, Long, String) -> Unit,
+    ): File {
+        val msg = first.message.orEmpty()
+        val fresh = BrowserAuth.preferredStream(MediaDetector.all.value.values.flatten(), url)?.url
+        if (!fresh.isNullOrBlank() && fresh != url) {
+            VideoJobs.update(jobId) { it.copy(message = "Retrying with a fresh link…") }
+            try {
+                return YtDlp.download(fresh, format, dir, processId = jobId, referer = referer, userAgent = ua,
+                    cookie = BrowserAuth.cookieHeader(fresh, referer), title = title, limitBps = limit, outputName = outputName, onProgress = progress)
+            } catch (_: Throwable) { }
+        }
+        if (YtDlp.isHlsOrDash(url) || msg.contains("no m3u", true) || msg.contains("403") || msg.contains("cloudflare", true)) {
+            VideoJobs.update(jobId) { it.copy(message = "Trying the browser session…") }
+            val body = try { StreamCatcher.fetchText(url, referer, ua) } catch (_: Throwable) { null }
+            if (!body.isNullOrBlank() && BrowserAuth.isPlaylistBody(body)) {
+                val tmp = File(dir, "bddm-live-$jobId.m3u8")
+                tmp.writeText(HlsParser.absolutize(body, url))
+                try {
+                    return YtDlp.download(tmp.absolutePath, format, dir, processId = jobId, referer = referer, userAgent = ua,
+                        cookie = cookie, title = title, limitBps = limit, outputName = outputName, onProgress = progress)
+                } finally {
+                    try { tmp.delete() } catch (_: Exception) {}
+                }
+            }
+        }
+        if (!YtDlp.looksLikeMedia(url) && !YtDlp.isSitePage(url)) {
+            val caught = try { StreamCatcher.capture(url, referer, ua) } catch (_: Throwable) { null }
+            if (!caught.isNullOrBlank()) {
+                return YtDlp.download(caught, format, dir, processId = jobId, referer = referer, userAgent = ua,
+                    cookie = BrowserAuth.cookieHeader(caught, referer), title = title, limitBps = limit, outputName = outputName, onProgress = progress)
+            }
+        }
+        if (isBlockedDownload(msg) || BrowserAuth.looksBlockedOrExpired(msg, 0)) {
+            throw java.io.IOException(BrowserAuth.staleStreamMessage())
+        }
+        throw first
     }
 
     companion object {

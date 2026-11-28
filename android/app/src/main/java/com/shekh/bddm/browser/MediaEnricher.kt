@@ -68,9 +68,8 @@ object MediaEnricher {
         c.connectTimeout = 8000
         c.readTimeout = 10000
         c.instanceFollowRedirects = true
-        c.setRequestProperty("User-Agent", UA)
-        if (referer.startsWith("http")) c.setRequestProperty("Referer", referer)
-        try { CookieManager.getInstance().getCookie(url)?.let { if (it.isNotBlank()) c.setRequestProperty("Cookie", it) } } catch (_: Throwable) {}
+        val h = BrowserAuth.headers(url, referer)
+        h.forEach { (k, v) -> c.setRequestProperty(k, v) }
         if (rangeEnd > 0) c.setRequestProperty("Range", "bytes=0-$rangeEnd")
         return c
     }
@@ -163,10 +162,7 @@ object MediaEnricher {
         val t = Thread {
             val r = MediaMetadataRetriever()
             try {
-                val headers = HashMap<String, String>()
-                headers["User-Agent"] = UA
-                if (m.pageUrl.startsWith("http")) headers["Referer"] = m.pageUrl
-                try { CookieManager.getInstance().getCookie(m.url)?.let { if (it.isNotBlank()) headers["Cookie"] = it } } catch (_: Throwable) {}
+                val headers = HashMap(BrowserAuth.headers(m.url, m.pageUrl))
                 r.setDataSource(m.url, headers)
                 w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0

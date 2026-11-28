@@ -211,4 +211,12 @@ class MediaMetaTest {
         assertEquals(0L, MediaGrouping.estimatedSize(0, 100.0))
     }
 
+
+    @Test
+    fun absolutizeResolvesRelativeUris() {
+        val src = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"audio/eng.m3u8\"\n#EXTINF:1,\nseg.ts\n"
+        val out = HlsParser.absolutize(src, "https://cdn.test/v/master.m3u8")
+        assertTrue(out.contains("https://cdn.test/v/audio/eng.m3u8"))
+        assertTrue(out.contains("https://cdn.test/v/seg.ts"))
+    }
 }

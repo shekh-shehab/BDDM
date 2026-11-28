@@ -727,17 +727,22 @@ private fun SuggestionList(items: List<Suggestion>, modifier: Modifier, onPick: 
 
 /** Turns a pick from the sheet into a download: files go to the multi-part engine, streams to yt-dlp. */
 private fun MediaPick.toPending(): PendingDownload {
-    val m = option.item
+    val raw = option.item
+    val captured = BrowserAuth.preferredStream(MediaDetector.all.value.values.flatten(), raw.url)
+    val m = captured ?: raw
+    val title = BrowserAuth.readableTitle(group.title, raw.title, m.url)
+    val headers = BrowserAuth.headers(m.url, m.pageUrl.ifBlank { raw.pageUrl }, BrowserAuth.browserUserAgent())
+    val referer = m.pageUrl.ifBlank { raw.pageUrl }
     return when {
-        audioOnly -> PendingDownload(url = m.url, title = group.title, kind = PendingDownload.Kind.Video, qualityId = "audio:best", referer = m.pageUrl)
+        audioOnly -> PendingDownload(url = m.url, title = title, kind = PendingDownload.Kind.Video, qualityId = "audio:best", referer = referer, headers = headers)
         m.kind == MediaKind.DIRECT || m.kind == MediaKind.AUDIO -> PendingDownload(
-            url = m.url, title = group.title, kind = PendingDownload.Kind.File,
-            fileName = MediaGrouping.fileNameFor(group.title, m.url, option.height),
-            referer = m.pageUrl, size = option.sizeBytes,
+            url = m.url, title = title, kind = PendingDownload.Kind.File,
+            fileName = MediaGrouping.fileNameFor(title, m.url, option.height),
+            referer = referer, size = option.sizeBytes, headers = headers,
         )
         else -> PendingDownload(
-            url = m.url, title = group.title, kind = PendingDownload.Kind.Video,
-            qualityId = if (option.height > 0) "h:${option.height}" else "best", referer = m.pageUrl,
+            url = m.url, title = title, kind = PendingDownload.Kind.Video,
+            qualityId = if (option.height > 0) "h:${option.height}" else "best", referer = referer, headers = headers,
         )
     }
 }

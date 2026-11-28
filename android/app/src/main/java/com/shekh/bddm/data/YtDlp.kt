@@ -117,12 +117,26 @@ object YtDlp {
         return u.endsWith(".m3u8") || u.endsWith(".mpd") || u.contains(".m3u8") || u.contains(".mpd")
     }
 
-    private fun applyHeaders(req: YoutubeDLRequest, url: String, referer: String, userAgent: String, cookie: String) {
+    private fun applyHeaders(
+        req: YoutubeDLRequest,
+        url: String,
+        referer: String,
+        userAgent: String,
+        cookie: String,
+        cookiesFile: File? = null,
+        origin: String = "",
+    ) {
         if (referer.isNotBlank()) req.addOption("--referer", referer)
         // Site extractors (YouTube, TikTok, ...) manage their own headers; only help generic/embedded URLs.
-        if (!isSitePage(url)) {
-            if (userAgent.isNotBlank()) req.addOption("--user-agent", userAgent)
-            if (cookie.isNotBlank()) req.addOption("--add-header", "Cookie:$cookie")
+        if (isSitePage(url)) return
+        val ua = userAgent.ifBlank { BrowserAuth.browserUserAgent() }
+        if (ua.isNotBlank()) req.addOption("--user-agent", ua)
+        val org = origin.ifBlank { BrowserAuth.originOf(referer.ifBlank { url }) }
+        if (org.isNotBlank()) req.addOption("--add-header", "Origin:$org")
+        if (cookiesFile != null && cookiesFile.exists() && cookiesFile.length() > 0) {
+            req.addOption("--cookies", cookiesFile.absolutePath)
+        } else if (cookie.isNotBlank()) {
+            req.addOption("--add-header", "Cookie:$cookie")
         }
     }
 
@@ -240,16 +254,25 @@ object YtDlp {
         cookie: String = "",
         title: String = "",
         limitBps: Long = 0,
+        outputName: String = "",
         onProgress: (percent: Float, eta: Long, line: String) -> Unit,
     ): File {
         if (!await()) throw IllegalStateException(initError ?: "yt-dlp is not ready")
         dir.mkdirs()
-        // Item 40: name generic streams after the page title instead of "master [master].mp4".
-        val nice = safeFileName(title)
-        val tmpl = if (!isSitePage(url) && nice.isNotBlank()) File(dir, "$nice.%(ext)s").absolutePath
-            else File(dir, "%(title).80B [%(id)s].%(ext)s").absolutePath
+        // Item 40 + 127: readable name, unique if several downloads share a title.
+        val extHint = if (formatId.startsWith("audio:") || formatId == "bestaudio") "mp3" else "mp4"
+        val allocated = if (outputName.isNotBlank()) File(outputName).name
+            else UniqueFileNames.allocate(dir, UniqueFileNames.suggested(title, url, ext = extHint))
+        val stem = allocated.substringBeforeLast('.')
+        val tmpl = File(dir, "$stem.%(ext)s").absolutePath
+        val cookieHdr = cookie.ifBlank { BrowserAuth.cookieHeader(url, referer) }
+        val ua = userAgent.ifBlank { BrowserAuth.browserUserAgent() }
+        val jar = try {
+            BrowserAuth.writeCookiesFile(listOf(url, referer).filter { it.startsWith("http") }, File(dir, ".bddm-cookies-${processId ?: "dl"}.txt"))
+        } catch (_: Exception) { null }
+        try {
         val req = YoutubeDLRequest(url)
-        applyHeaders(req, url, referer, userAgent, cookie)
+        applyHeaders(req, url, referer, ua, cookieHdr, jar)
         req.addOption("-o", tmpl)
         req.addOption("--no-playlist")
         req.addOption("--no-mtime")
@@ -296,6 +319,10 @@ object YtDlp {
         // pick the newest file in dir as a fallback
         return dir.listFiles()?.filter { it.isFile && it.lastModified() >= started - 2000 }?.maxByOrNull { it.lastModified() }
             ?: throw IllegalStateException("the video was downloaded but the file could not be found")
+        } finally {
+            UniqueFileNames.release(dir, allocated)
+            try { jar?.delete() } catch (_: Exception) {}
+        }
     }
 
     fun safeFileName(s: String): String =

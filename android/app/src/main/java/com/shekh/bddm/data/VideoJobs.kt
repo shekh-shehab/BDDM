@@ -23,6 +23,11 @@ data class VideoJob(
     val speed: Double = 0.0,      // bytes/s
     val total: Long = 0,          // bytes, 0 = unknown
     val attempt: Int = 1,
+    val dir: String = "",
+    val outputName: String = "",
+    val cookie: String = "",
+    val userAgent: String = "",
+    val origin: String = "",
 ) {
     val doneBytes: Long get() = if (total > 0) (total * percent / 100f).toLong() else 0
     val active get() = status == "Queued" || status == "Downloading"

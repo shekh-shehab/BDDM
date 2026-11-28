@@ -15,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.shekh.bddm.BDDMApp
 import com.shekh.bddm.data.AdBlocker
+import com.shekh.bddm.data.BrowserAuth
 import com.shekh.bddm.data.DetectedMedia
 import com.shekh.bddm.data.DownloadTabPolicy
 import com.shekh.bddm.data.FilterEngine
@@ -95,6 +96,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.userAgentString = FilterEngine.chromeLikeUa(settings.userAgentString)
+        BrowserAuth.userAgent = settings.userAgentString
         setLayerType(View.LAYER_TYPE_HARDWARE, null)
         cookie(tab()?.incognito == true)
         addJavascriptInterface(
