@@ -9,7 +9,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.webkit.*
 import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -68,7 +68,6 @@ class BrowserActivity : ComponentActivity() {
     val ui = BrowserUi()
     var customView: View? = null
     var customCallback: WebChromeClient.CustomViewCallback? = null
-    var hideSwitcher: (() -> Unit)? = null
     @Volatile var trustedLoad = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,20 +86,6 @@ class BrowserActivity : ComponentActivity() {
             val cur = store.tabs.getOrNull(store.currentIndex())
             if (cur == null || cur.url.isNotBlank()) store.addTab(url = url) else { cur.url = url; store.saveTabs() }
         }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (customView != null) {
-                    customCallback?.onCustomViewHidden()
-                    customView = null
-                    customCallback = null
-                    return
-                }
-                val closeSw = hideSwitcher
-                if (closeSw != null) { closeSw(); return }
-                val wv = webView
-                if (wv != null && wv.canGoBack()) wv.goBack() else finish()
-            }
-        })
         setContent { BrowserRoot(this) }
     }
 
@@ -163,11 +148,6 @@ fun BrowserRoot(act: BrowserActivity) {
         snackHost.showSnackbar(msg)
         snack = null
     }
-    androidx.compose.runtime.DisposableEffect(showTabs) {
-        act.hideSwitcher = if (showTabs) {{ showTabs = false }} else null
-        onDispose { act.hideSwitcher = null }
-    }
-
     // The field follows the page address unless the user is editing it.
     LaunchedEffect(address, addrFocused) {
         if (!addrFocused && field.text != address) field = TextFieldValue(address)
@@ -220,18 +200,24 @@ fun BrowserRoot(act: BrowserActivity) {
         MediaDetector.clear(id)
     }
 
+    /** Item 128: close this tab and show the page that opened it, without reloading that page. */
+    fun closeTabAndReturnToOpener(id: String) {
+        val t = store.tabs.find { it.id == id } ?: return
+        val opener = t.openerId?.takeIf { oid -> store.tabs.any { it.id == oid && it.id != id } } ?: return
+        destroyTabView(id)
+        store.closeTab(id, selectId = opener)
+        val i = store.currentIndex()
+        idx = i
+        address = store.tabs.getOrNull(i)?.url ?: ""
+    }
+
     /** Close a download-only popup and return to its opener without reloading that page. */
     fun closeDownloadPopup(id: String) {
         val t = store.tabs.find { it.id == id } ?: return
         if (!DownloadTabPolicy.shouldCloseAfterDownload(
                 t.openerId, t.openedAsPopup, t.hasRealContent, t.userNavigated, t.url, t.mainFrameBecameDownload,
             )) return
-        val opener = t.openerId
-        destroyTabView(id)
-        store.closeTab(id, selectId = opener)
-        val i = store.currentIndex()
-        idx = i
-        address = store.tabs.getOrNull(i)?.url ?: ""
+        closeTabAndReturnToOpener(id)
     }
 
     fun openInNewTab(url: String, asPopup: Boolean = false, fromTabId: String = tab.id) {
@@ -273,6 +259,80 @@ fun BrowserRoot(act: BrowserActivity) {
     act.ui.onDownload = { id -> closeDownloadPopup(id) }
     act.ui.onPopupCreated = { id -> showTab(id) }
     act.ui.onFullscreen = { fullscreenTick++ }
+    var canGoBack by remember { mutableStateOf(false) }
+    fun refreshCanGoBack() { canGoBack = act.webView?.canGoBack() == true }
+    act.ui.onHistoryChanged = { refreshCanGoBack() }
+    LaunchedEffect(tab.id, address, idx, fullscreenTick) { refreshCanGoBack() }
+
+    fun exitFullscreen() {
+        act.customCallback?.onCustomViewHidden()
+        act.customView = null
+        act.customCallback = null
+        fullscreenTick++
+    }
+
+    fun dismissOverlays(): Boolean {
+        when {
+            showMenu -> { showMenu = false; return true }
+            showShieldMenu -> { showShieldMenu = false; return true }
+            showTabs -> { showTabs = false; return true }
+            showDetected -> { showDetected = false; return true }
+            showBookmarks -> { showBookmarks = false; return true }
+            showHistory -> { showHistory = false; return true }
+            pendingOpen != null -> { pendingOpen = null; return true }
+            sheetOpen -> {
+                val ids = pending.map { it.sourceTabId }.filter { it.isNotBlank() }.distinct()
+                PendingQueue.close()
+                ids.forEach { closeDownloadPopup(it) }
+                return true
+            }
+            suggestions.isNotEmpty() -> {
+                suggestions = emptyList()
+                focusManager.clearFocus()
+                keyboard?.hide()
+                return true
+            }
+            addrFocused -> {
+                userTyped = false
+                address = tab.url
+                field = TextFieldValue(tab.url)
+                focusManager.clearFocus()
+                keyboard?.hide()
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    val openerOpen = tab.openerId?.let { oid -> store.tabs.any { it.id == oid } } == true
+    val hasOverlay = showTabs || showMenu || showShieldMenu || showDetected || showBookmarks ||
+        showHistory || pendingOpen != null || sheetOpen || (suggestions.isNotEmpty() && addrFocused) || addrFocused
+    val interceptBack = BrowserBackPolicy.shouldIntercept(
+        isFullscreen = act.customView != null,
+        hasOverlay = hasOverlay,
+        canGoBack = canGoBack,
+        openerId = tab.openerId,
+        openerOpen = openerOpen,
+    )
+    // Disabled when leaving the browser so Android 13+ can play the predictive back gesture.
+    BackHandler(enabled = interceptBack) {
+        when (BrowserBackPolicy.decide(
+            isFullscreen = act.customView != null,
+            hasOverlay = hasOverlay,
+            canGoBack = act.webView?.canGoBack() == true,
+            openerId = tab.openerId,
+            openerOpen = openerOpen,
+        )) {
+            BrowserBackAction.EXIT_FULLSCREEN -> exitFullscreen()
+            BrowserBackAction.DISMISS_UI -> dismissOverlays()
+            BrowserBackAction.GO_BACK_IN_TAB -> {
+                act.webView?.goBack()
+                refreshCanGoBack()
+            }
+            BrowserBackAction.CLOSE_TO_OPENER -> closeTabAndReturnToOpener(tab.id)
+            BrowserBackAction.LEAVE_BROWSER -> act.finish()
+        }
+    }
 
     BDDMTheme(prefs.theme) {
         Box(Modifier.fillMaxSize()) {

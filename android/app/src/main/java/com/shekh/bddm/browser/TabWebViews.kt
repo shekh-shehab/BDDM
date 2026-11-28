@@ -73,6 +73,7 @@ class BrowserUi {
     var onDownload: (tabId: String) -> Unit = {}
     var onPopupCreated: (childTabId: String) -> Unit = {}
     var onFullscreen: () -> Unit = {}
+    var onHistoryChanged: () -> Unit = {}
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -149,6 +150,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 return null
             }
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                view?.post { act.ui.onHistoryChanged() }
                 val t = tab() ?: return
                 if (url == null || !url.startsWith("http") || isReload) return
                 if (url.substringBefore('#') == t.url.substringBefore('#')) return
@@ -163,6 +165,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 view?.postDelayed({ MediaHooks.rescan(view) }, 1200)
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                view?.post { act.ui.onHistoryChanged() }
                 ad.resetPageCount()
                 if (current()) act.ui.setBlocked(0)
                 val t = tab() ?: return
@@ -173,6 +176,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (!docStart) MediaHooks.inject(view)
             }
             override fun onPageFinished(view: WebView?, url: String?) {
+                view?.post { act.ui.onHistoryChanged() }
                 act.trustedLoad = false
                 val t = tab() ?: return
                 t.blocked = ad.blockedOnPage.get()
