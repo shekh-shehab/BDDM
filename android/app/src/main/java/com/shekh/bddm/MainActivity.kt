@@ -28,27 +28,100 @@ class MainActivity : ComponentActivity() {
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Item 138: Vivaldi/Kiwi start the saved component with setClassName — often
+        // this launcher activity — and put the file URL in data / EXTRA_TEXT.
+        // Switch to the translucent theme and skip all UI so the main screen never appears.
+        if (isExternalHandoff(intent)) {
+            setTheme(R.style.Theme_BDDM_Handoff)
+        }
         super.onCreate(savedInstanceState)
+        if (divertHandoff(intent, fromCreate = true)) return
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        handleShare(intent)
         setContent { AppRoot() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShare(intent)
+        setIntent(intent)
+        if (divertHandoff(intent, fromCreate = false)) return
     }
 
-    private fun handleShare(intent: Intent?) {
-        val text = intent?.getStringExtra(Intent.EXTRA_TEXT)
-            ?: intent?.dataString
-            ?: return
-        val url = extractUrl(text) ?: return
-        PendingQueue.add(PendingDownload(url = url, title = url, kind = if (YtDlp.isSitePage(url) || YtDlp.looksLikeMedia(url)) PendingDownload.Kind.Video else PendingDownload.Kind.File))
+    /**
+     * If this intent is a download handed over by another app, start the confirm
+     * popup in its own task and hide this one. Returns true when the main UI
+     * must not be shown. Never adds the link to PendingQueue — that would open
+     * a sheet the next time the user opens Downloads.
+     */
+    private fun divertHandoff(intent: Intent?, fromCreate: Boolean): Boolean {
+        if (intent == null || !isExternalHandoff(intent)) return false
+        when (routeOf(intent)) {
+            HandoffPolicy.Route.Popup -> startHandoffActivity(ShareActivity::class.java, intent)
+            HandoffPolicy.Route.Browser -> startHandoffActivity(BrowserActivity::class.java, intent, internal = true)
+            HandoffPolicy.Route.None -> return false
+        }
+        overridePendingTransition(0, 0)
+        moveTaskToBack(true)
+        overridePendingTransition(0, 0)
+        if (fromCreate) {
+            finish()
+            overridePendingTransition(0, 0)
+        }
+        return true
+    }
+
+    private fun isExternalHandoff(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val r = routeOf(intent)
+        return r == HandoffPolicy.Route.Popup || r == HandoffPolicy.Route.Browser
+    }
+
+    private fun routeOf(intent: Intent): HandoffPolicy.Route {
+        val extras = stringExtras(intent)
+        return HandoffPolicy.route(
+            action = intent.action,
+            url = intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT),
+            mime = intent.type,
+            isInternalLaunch = intent.getBooleanExtra("com.shekh.bddm.INTERNAL", false),
+            extras = extras,
+            categories = intent.categories ?: emptySet(),
+            scheme = intent.data?.scheme,
+            extraText = intent.getStringExtra(Intent.EXTRA_TEXT),
+        )
+    }
+
+    private fun startHandoffActivity(cls: Class<*>, src: Intent, internal: Boolean = false) {
+        val next = Intent(this, cls).apply {
+            action = src.action
+            val d = src.data
+            val typ = src.type
+            when {
+                d != null && !typ.isNullOrBlank() -> setDataAndType(d, typ)
+                d != null -> data = d
+                !typ.isNullOrBlank() -> type = typ
+            }
+            src.extras?.let { putExtras(it) }
+            if (internal) putExtra("com.shekh.bddm.INTERNAL", true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        }
+        startActivity(next)
+    }
+
+    private fun stringExtras(intent: Intent): Map<String, String> {
+        val bundle = intent.extras ?: return emptyMap()
+        val out = mutableMapOf<String, String>()
+        for (key in bundle.keySet()) {
+            val v = bundle.get(key) ?: continue
+            when (v) {
+                is String -> if (v.isNotBlank()) out[key] = v
+                is Number -> out[key] = v.toString()
+                is Boolean -> out[key] = v.toString()
+            }
+        }
+        return out
     }
 }
 

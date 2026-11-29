@@ -71,20 +71,62 @@ object HandoffPolicy {
         if (isInternalLaunch) return Route.Browser
         if (action == "android.intent.action.WEB_SEARCH") return Route.Browser
         if (action == "android.intent.action.MAIN" &&
-            categories.any { it.equals("android.intent.category.APP_BROWSER", true) }
+            categories.any { it.equals("android.intent.category.APP_BROWSER", true) } &&
+            !hasHandoffPayload(url, extraText, extras, scheme)
         ) return Route.Browser
 
         val resolved = urlFrom(action, url, extraText ?: extras["android.intent.extra.TEXT"], extras)
         val sch = (scheme ?: schemeOf(url) ?: schemeOf(resolved)).orEmpty().lowercase()
+        val payload = hasHandoffPayload(url, extraText, extras, scheme) ||
+            !resolved.isNullOrBlank() || sch == "file" || sch == "content"
 
+        // Vivaldi/Kiwi (and some other Chromium forks) save the chosen app's
+        // component and later start it with setClassName. That component is
+        // often the LAUNCHER activity. They still put the file URL in data
+        // and EXTRA_TEXT. getLaunchIntentForPackage() plus setData is the
+        // same shape: ACTION_MAIN + a URL. A plain home-screen tap has no URL.
         if (action == ACTION_SEND || action == ACTION_SEND_MULTIPLE || action == ACTION_DOWNLOAD) {
-            return if (resolved.isNullOrBlank() && sch != "file" && sch != "content") Route.None else Route.Popup
+            return if (payload) Route.Popup else Route.None
         }
-        if (action != ACTION_VIEW) return Route.None
-        if (sch == "magnet" || resolved?.startsWith("magnet:", true) == true) return Route.None
-        if (sch == "file" || sch == "content") return Route.Popup
-        if (hasDownloadSignals(mime, resolved, extras)) return Route.Popup
-        return if (resolved.isNullOrBlank()) Route.None else Route.Browser
+        if (action == ACTION_VIEW) {
+            if (sch == "magnet" || resolved?.startsWith("magnet:", true) == true) return Route.None
+            if (sch == "file" || sch == "content") return Route.Popup
+            if (hasDownloadSignals(mime, resolved, extras)) return Route.Popup
+            return if (resolved.isNullOrBlank()) Route.None else Route.Browser
+        }
+        if (payload) return Route.Popup
+        return Route.None
+    }
+
+    /** True when the intent carries a link or file the user asked BDDM to download. */
+    fun hasHandoffPayload(
+        url: String?,
+        extraText: String? = null,
+        extras: Map<String, String> = emptyMap(),
+        scheme: String? = null,
+    ): Boolean {
+        if (!urlFrom(null, url, extraText ?: extras["android.intent.extra.TEXT"], extras).isNullOrBlank()) return true
+        val sch = (scheme ?: schemeOf(url)).orEmpty().lowercase()
+        if (sch == "file" || sch == "content") return true
+        if (!extra(extras, "com.android.extra.filename", "filename", "title").isNullOrBlank()) return true
+        if (!extra(extras, "content-disposition", "Content-Disposition").isNullOrBlank()) return true
+        if (parseSize(extra(extras, "content-length", "Content-Length", "size")) > 0) return true
+        return false
+    }
+
+    fun isPlainLauncherTap(
+        action: String?,
+        url: String? = null,
+        extraText: String? = null,
+        extras: Map<String, String> = emptyMap(),
+        categories: Set<String> = emptySet(),
+        scheme: String? = null,
+    ): Boolean {
+        val a = action.orEmpty()
+        val isMain = a.isEmpty() || a == "android.intent.action.MAIN"
+        if (!isMain) return false
+        if (categories.any { it.equals("android.intent.category.APP_BROWSER", true) }) return false
+        return !hasHandoffPayload(url, extraText, extras, scheme)
     }
 
     fun hasDownloadSignals(mime: String?, url: String?, extras: Map<String, String> = emptyMap()): Boolean {
@@ -146,7 +188,11 @@ object HandoffPolicy {
         val headers = headersFromExtras(extras)
         val referer = firstHeader(headers, "Referer", "Referrer")
         val disp = extra(extras, "content-disposition", "Content-Disposition", "Content-disposition")
-        val title = extra(extras, "android.intent.extra.TITLE", "android.intent.extra.SUBJECT")
+        val title = extra(
+            extras,
+            "android.intent.extra.TITLE", "android.intent.extra.SUBJECT",
+            "com.android.extra.filename", "filename", "title",
+        )
         val fileName = guessFileName(url, disp, mime, title)
         val size = listOf(
             "content-length", "Content-Length", "Content-length",

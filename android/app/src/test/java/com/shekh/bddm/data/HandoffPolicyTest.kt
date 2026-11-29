@@ -308,5 +308,86 @@ class HandoffPolicyTest {
                 categories = setOf("android.intent.category.LAUNCHER"),
             ),
         )
+        assertTrue(
+            HandoffPolicy.isPlainLauncherTap(
+                action = "android.intent.action.MAIN",
+                categories = setOf("android.intent.category.LAUNCHER"),
+            ),
+        )
+    }
+
+    @Test
+    fun vivaldiExplicitLauncherComponentWithUrlGoesToPopup() {
+        // Kiwi/Vivaldi: Intent.ACTION_VIEW, setClassName(package, saved activity),
+        // extras TEXT + com.android.extra.filename. The saved activity is often MainActivity.
+        val extras = mapOf(
+            "android.intent.extra.TEXT" to "https://cdn.example.com/holiday.mp4",
+            "com.android.extra.filename" to "holiday.mp4",
+            "filename" to "holiday.mp4",
+            "title" to "holiday.mp4",
+        )
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                action = HandoffPolicy.ACTION_VIEW,
+                url = "https://cdn.example.com/holiday.mp4",
+                mime = null,
+                extras = extras,
+                extraText = "https://cdn.example.com/holiday.mp4",
+            ),
+        )
+        val parsed = HandoffPolicy.parse(
+            HandoffPolicy.ACTION_VIEW,
+            "https://cdn.example.com/holiday.mp4",
+            "https://cdn.example.com/holiday.mp4",
+            null,
+            extras,
+        )!!
+        assertEquals("holiday.mp4", parsed.fileName)
+    }
+
+    @Test
+    fun launchIntentForPackagePlusUrlGoesToPopup() {
+        // getLaunchIntentForPackage() is ACTION_MAIN + LAUNCHER; some browsers then setData/EXTRA_TEXT.
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                action = "android.intent.action.MAIN",
+                url = "https://cdn.example.com/setup.bin",
+                mime = null,
+                extraText = "https://cdn.example.com/setup.bin",
+                categories = setOf("android.intent.category.LAUNCHER"),
+            ),
+        )
+        assertFalse(
+            HandoffPolicy.isPlainLauncherTap(
+                action = "android.intent.action.MAIN",
+                url = "https://cdn.example.com/setup.bin",
+                extraText = "https://cdn.example.com/setup.bin",
+                categories = setOf("android.intent.category.LAUNCHER"),
+            ),
+        )
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                action = "android.intent.action.MAIN",
+                url = null,
+                mime = null,
+                extraText = "https://files.example.com/report.pdf",
+                categories = setOf("android.intent.category.LAUNCHER"),
+            ),
+        )
+    }
+
+    @Test
+    fun firefoxPackageTargetedViewOfAFileGoesToPopup() {
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                action = HandoffPolicy.ACTION_VIEW,
+                url = "https://cdn.example.com/book.pdf",
+                mime = "application/pdf",
+            ),
+        )
     }
 }
