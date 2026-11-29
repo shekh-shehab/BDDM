@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.shekh.bddm.BDDMApp
+import com.shekh.bddm.ShareActivity
 import com.shekh.bddm.data.*
 import com.shekh.bddm.service.DownloadService
 import com.shekh.bddm.ui.BDDMTheme
@@ -72,6 +73,7 @@ class BrowserActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (redirectHandoffIfNeeded(intent, finishSelf = true)) return
         window.setFlags(
             android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -97,12 +99,42 @@ class BrowserActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (redirectHandoffIfNeeded(intent, finishSelf = false)) return
         val url = intent.dataString ?: intent.getStringExtra("query")
         if (!url.isNullOrBlank()) {
             store.addTab(url = if (url.startsWith("http")) url else BDDMApp.instance.prefs.searchEngine + android.net.Uri.encode(url))
         }
     }
+
+    /**
+     * Item 121: if another app handed us a file to download, show the small
+     * confirm popup in its own task and leave this browser task alone.
+     * Returns true when the download was handed off.
+     */
+    private fun redirectHandoffIfNeeded(intent: Intent?, finishSelf: Boolean): Boolean {
+        if (intent == null) return false
+        val url = intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+        val internal = intent.getBooleanExtra("com.shekh.bddm.INTERNAL", false)
+        if (!HandoffPolicy.shouldConfirmFromBrowser(intent.action, url, intent.type, internal)) return false
+        val next = Intent(this, ShareActivity::class.java).apply {
+            action = intent.action
+            val d = intent.data
+            val t = intent.type
+            when {
+                d != null && !t.isNullOrBlank() -> setDataAndType(d, t)
+                d != null -> data = d
+                !t.isNullOrBlank() -> type = t
+            }
+            intent.extras?.let { putExtras(it) }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        }
+        startActivity(next)
+        if (finishSelf) finish()
+        return true
+    }
+
 }
+
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
