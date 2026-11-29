@@ -73,7 +73,7 @@ class BrowserActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (redirectHandoffIfNeeded(intent, finishSelf = true)) return
+        if (redirectHandoffIfNeeded(intent, fromCreate = true)) return
         window.setFlags(
             android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -99,7 +99,7 @@ class BrowserActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (redirectHandoffIfNeeded(intent, finishSelf = false)) return
+        if (redirectHandoffIfNeeded(intent, fromCreate = false)) return
         val url = intent.dataString ?: intent.getStringExtra("query")
         if (!url.isNullOrBlank()) {
             store.addTab(url = if (url.startsWith("http")) url else BDDMApp.instance.prefs.searchEngine + android.net.Uri.encode(url))
@@ -107,11 +107,12 @@ class BrowserActivity : ComponentActivity() {
     }
 
     /**
-     * Item 121: if another app handed us a file to download, show the small
-     * confirm popup in its own task and leave this browser task alone.
-     * Returns true when the download was handed off.
+     * Item 138: if a download handoff still lands here, send it to the popup
+     * and hide this task. Do not finish() while the main activity is under us
+     * without moving the task back — that is what made the Downloads screen
+     * appear first, with the popup on top.
      */
-    private fun redirectHandoffIfNeeded(intent: Intent?, finishSelf: Boolean): Boolean {
+    private fun redirectHandoffIfNeeded(intent: Intent?, fromCreate: Boolean): Boolean {
         if (intent == null) return false
         val url = intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT)
         val internal = intent.getBooleanExtra("com.shekh.bddm.INTERNAL", false)
@@ -129,7 +130,8 @@ class BrowserActivity : ComponentActivity() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
         }
         startActivity(next)
-        if (finishSelf) finish()
+        moveTaskToBack(true)
+        if (fromCreate) finish()
         return true
     }
 

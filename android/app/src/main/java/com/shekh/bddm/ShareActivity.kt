@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.shekh.bddm.browser.BrowserActivity
 import com.shekh.bddm.data.HandoffPolicy
 import com.shekh.bddm.data.PendingDownload
 import com.shekh.bddm.data.Downloads
@@ -21,10 +22,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Item 121: a small translucent confirm dialog for links and files handed over
- * by an external browser. It lives in its own task so BDDM's main or browser
- * screen is not brought to the front. Start queues the download in the
+ * Item 121 / 138: a small translucent confirm dialog for links and files
+ * handed over by an external browser. This activity is the direct target of
+ * those intents and lives in its own task, so BDDM's main screen and in-app
+ * browser are never brought to the front. Start queues the download in the
  * background service and closes the popup, leaving the user in their browser.
+ * Ordinary web pages that the user asked BDDM to open are forwarded to the
+ * in-app browser without showing this popup.
  */
 class ShareActivity : ComponentActivity() {
     private var parsed by mutableStateOf<HandoffPolicy.Parsed?>(null)
@@ -35,7 +39,11 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setFinishOnTouchOutside(true)
         folder = BDDMApp.instance.prefs.downloadDirFile().absolutePath
-        applyIntent(intent)
+        when (val dest = routeOf(intent)) {
+            HandoffPolicy.Route.None -> { finish(); return }
+            HandoffPolicy.Route.Browser -> { openInBrowser(intent); return }
+            HandoffPolicy.Route.Popup -> applyIntent(intent)
+        }
         if (parsed == null) {
             finish()
             return
@@ -60,8 +68,47 @@ class ShareActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        applyIntent(intent)
+        when (val dest = routeOf(intent)) {
+            HandoffPolicy.Route.None -> { finish(); return }
+            HandoffPolicy.Route.Browser -> { openInBrowser(intent); return }
+            HandoffPolicy.Route.Popup -> applyIntent(intent)
+        }
         if (parsed == null) finish() else maybeProbe(parsed)
+    }
+
+    private fun routeOf(intent: Intent?): HandoffPolicy.Route {
+        if (intent == null) return HandoffPolicy.Route.None
+        val extras = stringExtras(intent)
+        val url = intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+        return HandoffPolicy.route(
+            action = intent.action,
+            url = url,
+            mime = intent.type,
+            isInternalLaunch = intent.getBooleanExtra("com.shekh.bddm.INTERNAL", false),
+            extras = extras,
+            categories = intent.categories ?: emptySet(),
+            scheme = intent.data?.scheme,
+            extraText = intent.getStringExtra(Intent.EXTRA_TEXT),
+        )
+    }
+
+    /** Open a page in the in-app browser without ever showing the main Downloads screen first. */
+    private fun openInBrowser(src: Intent?) {
+        val next = Intent(this, BrowserActivity::class.java).apply {
+            action = src?.action ?: Intent.ACTION_VIEW
+            val d = src?.data
+            val typ = src?.type
+            when {
+                d != null && !typ.isNullOrBlank() -> setDataAndType(d, typ)
+                d != null -> data = d
+                !typ.isNullOrBlank() -> type = typ
+            }
+            src?.extras?.let { putExtras(it) }
+            putExtra("com.shekh.bddm.INTERNAL", true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(next)
+        finish()
     }
 
     private fun applyIntent(intent: Intent?) {

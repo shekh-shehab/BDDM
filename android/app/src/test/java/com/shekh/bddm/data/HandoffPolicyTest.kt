@@ -157,4 +157,156 @@ class HandoffPolicyTest {
             HandoffPolicy.parse(HandoffPolicy.ACTION_SEND, null, "hello there", "text/plain", emptyMap()),
         )
     }
+
+    @Test
+    fun vivaldiViewOfFileWithoutMimeGoesToPopup() {
+        // External download managers often send ACTION_VIEW with no MIME type.
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_VIEW,
+                "https://cdn.example.com/ubuntu.iso",
+                mime = null,
+                isInternalLaunch = false,
+            ),
+        )
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_VIEW,
+                "https://cdn.example.com/holiday.mp4?token=abc",
+                mime = null,
+            ),
+        )
+    }
+
+    @Test
+    fun vivaldiOrFirefoxTokenUrlWithLengthIsADownload() {
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_VIEW,
+                "https://cdn.example.com/get?id=99&token=x",
+                mime = null,
+                extras = mapOf("Content-Length" to "8192000", "Content-Disposition" to "attachment; filename=clip.mp4"),
+            ),
+        )
+    }
+
+    @Test
+    fun firefoxShareTextPlainGoesToPopup() {
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_SEND,
+                url = null,
+                mime = "text/plain",
+                extraText = "https://cdn.example.com/film.mp4",
+            ),
+        )
+        // Sharing a site page is also a download request, not "open in the browser".
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_SEND,
+                url = null,
+                mime = "text/plain",
+                extraText = "Watch https://www.youtube.com/watch?v=abc",
+            ),
+        )
+    }
+
+    @Test
+    fun fileAndContentViewGoToPopup() {
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_VIEW,
+                url = "content://media/external/file/1",
+                mime = "video/mp4",
+                scheme = "content",
+                extras = mapOf("url" to "https://cdn.example.com/film.mp4"),
+            ),
+        )
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_VIEW,
+                url = "file:///storage/emulated/0/Download/setup.bin",
+                mime = "application/octet-stream",
+                scheme = "file",
+            ),
+        )
+    }
+
+    @Test
+    fun explicitBrowseOfAPageGoesToBrowserNotPopup() {
+        assertEquals(
+            HandoffPolicy.Route.Browser,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_VIEW,
+                "https://example.com/article",
+                mime = "text/html",
+            ),
+        )
+        assertEquals(
+            HandoffPolicy.Route.Browser,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_VIEW,
+                "https://www.youtube.com/watch?v=abc",
+                mime = null,
+            ),
+        )
+        assertEquals(
+            HandoffPolicy.Route.Browser,
+            HandoffPolicy.route(
+                action = "android.intent.action.WEB_SEARCH",
+                url = "kotlin coroutines",
+                mime = null,
+            ),
+        )
+        assertEquals(
+            HandoffPolicy.Route.Browser,
+            HandoffPolicy.route(
+                action = "android.intent.action.MAIN",
+                url = null,
+                mime = null,
+                categories = setOf("android.intent.category.APP_BROWSER"),
+            ),
+        )
+    }
+
+    @Test
+    fun internalLaunchNeverStealsToPopup() {
+        assertEquals(
+            HandoffPolicy.Route.Browser,
+            HandoffPolicy.route(
+                HandoffPolicy.ACTION_VIEW,
+                "https://cdn.example.com/film.mp4",
+                mime = "video/mp4",
+                isInternalLaunch = true,
+            ),
+        )
+        assertFalse(
+            HandoffPolicy.shouldConfirmFromBrowser(
+                HandoffPolicy.ACTION_VIEW,
+                "https://cdn.example.com/film.mp4",
+                "video/mp4",
+                isInternalLaunch = true,
+            ),
+        )
+    }
+
+    @Test
+    fun launcherIntentIsIgnoredByHandoff() {
+        assertEquals(
+            HandoffPolicy.Route.None,
+            HandoffPolicy.route(
+                action = "android.intent.action.MAIN",
+                url = null,
+                mime = null,
+                categories = setOf("android.intent.category.LAUNCHER"),
+            ),
+        )
+    }
 }

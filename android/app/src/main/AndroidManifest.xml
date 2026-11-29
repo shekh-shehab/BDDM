@@ -44,13 +44,11 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-            </intent-filter>
+            <!-- Item 138: do not catch generic http(s) VIEW here. Vivaldi/Firefox
+                 download handoffs would bring this singleTask activity (and the
+                 main task it shares an affinity with) to the front. Pages the
+                 user explicitly opens in BDDM still arrive via APP_BROWSER /
+                 WEB_SEARCH, or are forwarded from ShareActivity. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.APP_BROWSER" />
@@ -73,6 +71,7 @@
             android:allowTaskReparenting="false"
             android:launchMode="singleInstance"
             android:documentLaunchMode="never"
+            android:noHistory="true"
             android:finishOnTaskLaunch="false"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
@@ -89,14 +88,26 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="magnet" />
             </intent-filter>
-            <!-- Open-with / external download manager: file-like MIME over http(s). -->
-            <intent-filter>
+            <!-- Sole http(s) VIEW target, including handoffs that omit a MIME type. -->
+            <intent-filter android:priority="1">
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.intent.action.DOWNLOAD" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="http" />
                 <data android:scheme="https" />
+            </intent-filter>
+            <intent-filter android:priority="1">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+            </intent-filter>
+            <intent-filter android:priority="1">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" />
+                <data android:scheme="content" />
                 <data android:mimeType="application/*" />
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="video/*" />
@@ -104,6 +115,7 @@
                 <data android:mimeType="font/*" />
                 <data android:mimeType="model/*" />
                 <data android:mimeType="multipart/*" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 

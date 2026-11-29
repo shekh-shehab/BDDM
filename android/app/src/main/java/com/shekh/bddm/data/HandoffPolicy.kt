@@ -1,8 +1,9 @@
 package com.shekh.bddm.data
 
 /**
- * Item 121: when an external browser shares a link or hands a download to BDDM,
- * decide what to confirm and whether the in-app browser should stay out of it.
+ * Item 121 / 138: when an external browser shares a link or hands a download to
+ * BDDM, decide whether to show the confirm popup, open the in-app browser, or
+ * ignore the intent. The popup must be the sole task brought forward.
  */
 object HandoffPolicy {
     const val ACTION_SEND = "android.intent.action.SEND"
@@ -15,6 +16,8 @@ object HandoffPolicy {
         "application/xhtml+xml",
         "application/vnd.wap.xhtml+xml",
     )
+
+    enum class Route { Popup, Browser, None }
 
     data class Parsed(
         val url: String,
@@ -51,35 +54,82 @@ object HandoffPolicy {
     }
 
     /**
-     * An incoming VIEW/DOWNLOAD of a real file from another app should show the
-     * confirm popup, not open the in-app browser (or the main Downloads screen).
-     * Internal launches and ordinary web pages stay in the browser.
+     * Where an incoming intent should go. Popup never starts the main activity
+     * or the in-app browser. Browser is only for an explicit "open this page
+     * in BDDM" (or a search), not for a download handoff.
      */
+    fun route(
+        action: String?,
+        url: String?,
+        mime: String?,
+        isInternalLaunch: Boolean = false,
+        extras: Map<String, String> = emptyMap(),
+        categories: Set<String> = emptySet(),
+        scheme: String? = null,
+        extraText: String? = null,
+    ): Route {
+        if (isInternalLaunch) return Route.Browser
+        if (action == "android.intent.action.WEB_SEARCH") return Route.Browser
+        if (action == "android.intent.action.MAIN" &&
+            categories.any { it.equals("android.intent.category.APP_BROWSER", true) }
+        ) return Route.Browser
+
+        val resolved = urlFrom(action, url, extraText ?: extras["android.intent.extra.TEXT"], extras)
+        val sch = (scheme ?: schemeOf(url) ?: schemeOf(resolved)).orEmpty().lowercase()
+
+        if (action == ACTION_SEND || action == ACTION_SEND_MULTIPLE || action == ACTION_DOWNLOAD) {
+            return if (resolved.isNullOrBlank() && sch != "file" && sch != "content") Route.None else Route.Popup
+        }
+        if (action != ACTION_VIEW) return Route.None
+        if (sch == "magnet" || resolved?.startsWith("magnet:", true) == true) return Route.None
+        if (sch == "file" || sch == "content") return Route.Popup
+        if (hasDownloadSignals(mime, resolved, extras)) return Route.Popup
+        return if (resolved.isNullOrBlank()) Route.None else Route.Browser
+    }
+
+    fun hasDownloadSignals(mime: String?, url: String?, extras: Map<String, String> = emptyMap()): Boolean {
+        if (isDownloadMime(mime) && !isBrowseMime(mime)) return true
+        val u = url.orEmpty()
+        if (DownloadTabPolicy.isLikelyDownloadUrl(u) || YtDlp.looksLikeMedia(u) || YtDlp.isHlsOrDash(u)) return true
+        if (!extra(extras, "content-disposition", "Content-Disposition", "Content-disposition").isNullOrBlank()) return true
+        if (parseSize(extra(extras, "content-length", "Content-Length", "Content-length", "size", "file_size", "fileSize")) > 0) return true
+        return false
+    }
+
     fun shouldConfirmFromBrowser(
         action: String?,
         url: String?,
         mime: String?,
         isInternalLaunch: Boolean,
-    ): Boolean {
-        if (isInternalLaunch) return false
-        if (action == ACTION_SEND || action == ACTION_SEND_MULTIPLE || action == ACTION_DOWNLOAD) {
-            return !urlFrom(action, url, null).isNullOrBlank()
-        }
-        if (action != ACTION_VIEW) return false
-        val u = urlFrom(action, url, null) ?: return false
-        if (u.startsWith("magnet:", true)) return false
-        if (YtDlp.isSitePage(u)) return false
-        if (isDownloadMime(mime) && !isBrowseMime(mime)) return true
-        if (DownloadTabPolicy.isLikelyDownloadUrl(u) || YtDlp.looksLikeMedia(u) || YtDlp.isHlsOrDash(u)) return true
-        return false
+        extras: Map<String, String> = emptyMap(),
+        categories: Set<String> = emptySet(),
+        scheme: String? = null,
+        extraText: String? = null,
+    ): Boolean = route(action, url, mime, isInternalLaunch, extras, categories, scheme, extraText) == Route.Popup
+
+    fun schemeOf(url: String?): String? {
+        val u = url?.trim().orEmpty()
+        val i = u.indexOf(':')
+        if (i <= 0) return null
+        val s = u.substring(0, i).lowercase()
+        return if (s.all { it.isLetter() }) s else null
     }
 
-    fun urlFrom(action: String?, dataString: String?, extraText: String?): String? {
+    fun urlFrom(action: String?, dataString: String?, extraText: String?, extras: Map<String, String> = emptyMap()): String? {
+        val candidates = listOf(
+            dataString,
+            extraText,
+            extras["android.intent.extra.TEXT"],
+            extras["url"],
+            extras["android.intent.extra.ORIGINATING_URI"],
+            extras["android.intent.extra.REFERRER"],
+        )
+        for (raw in candidates) {
+            val v = raw?.trim().orEmpty()
+            if (v.startsWith("http://", true) || v.startsWith("https://", true)) return v
+            extractUrl(v)?.let { return it }
+        }
         val data = dataString?.trim().orEmpty()
-        if (data.startsWith("http://", true) || data.startsWith("https://", true)) return data
-        val text = extraText?.trim().orEmpty()
-        extractUrl(text)?.let { return it }
-        if (text.startsWith("http://", true) || text.startsWith("https://", true)) return text
         if (data.startsWith("magnet:", true)) return data
         return null
     }
