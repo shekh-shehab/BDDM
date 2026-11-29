@@ -58,10 +58,14 @@ class MainActivity : ComponentActivity() {
      */
     private fun divertHandoff(intent: Intent?, fromCreate: Boolean): Boolean {
         if (intent == null || !isExternalHandoff(intent)) return false
-        when (routeOf(intent)) {
-            HandoffPolicy.Route.Popup -> startHandoffActivity(ShareActivity::class.java, intent)
-            HandoffPolicy.Route.Browser -> startHandoffActivity(BrowserActivity::class.java, intent, internal = true)
-            HandoffPolicy.Route.None -> return false
+        // An explicit component launch with a URL (Vivaldi setClassName) is always
+        // the popup, never the in-app browser — even if the URL has no extension.
+        if (isExplicitManagerHandoff(intent) || routeOf(intent) == HandoffPolicy.Route.Popup) {
+            startHandoffActivity(ShareActivity::class.java, intent)
+        } else if (routeOf(intent) == HandoffPolicy.Route.Browser) {
+            startHandoffActivity(BrowserActivity::class.java, intent, internal = true)
+        } else {
+            return false
         }
         overridePendingTransition(0, 0)
         moveTaskToBack(true)
@@ -75,8 +79,23 @@ class MainActivity : ComponentActivity() {
 
     private fun isExternalHandoff(intent: Intent?): Boolean {
         if (intent == null) return false
+        if (isExplicitManagerHandoff(intent)) return true
         val r = routeOf(intent)
         return r == HandoffPolicy.Route.Popup || r == HandoffPolicy.Route.Browser
+    }
+
+    private fun isExplicitManagerHandoff(intent: Intent): Boolean {
+        val extras = stringExtras(intent)
+        return HandoffPolicy.isExplicitComponentHandoff(
+            action = intent.action,
+            url = intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT),
+            mime = intent.type,
+            isInternalLaunch = intent.getBooleanExtra("com.shekh.bddm.INTERNAL", false),
+            extras = extras,
+            categories = intent.categories ?: emptySet(),
+            scheme = intent.data?.scheme,
+            extraText = intent.getStringExtra(Intent.EXTRA_TEXT),
+        )
     }
 
     private fun routeOf(intent: Intent): HandoffPolicy.Route {

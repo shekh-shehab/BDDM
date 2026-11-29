@@ -72,6 +72,7 @@ class BrowserActivity : ComponentActivity() {
     @Volatile var trustedLoad = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (isExternalManagerHandoff(intent)) setTheme(com.shekh.bddm.R.style.Theme_BDDM_Handoff)
         super.onCreate(savedInstanceState)
         if (redirectHandoffIfNeeded(intent, fromCreate = true)) return
         window.setFlags(
@@ -107,16 +108,14 @@ class BrowserActivity : ComponentActivity() {
     }
 
     /**
-     * Item 138: if a download handoff still lands here, send it to the popup
-     * and hide this task. Do not finish() while the main activity is under us
-     * without moving the task back — that is what made the Downloads screen
-     * appear first, with the popup on top.
+     * Item 138: Vivaldi/Kiwi start this activity by setClassName (the component
+     * saved when the user picked BDDM as the external download manager, which
+     * used to be the only http VIEW handler). Forward to the popup and hide
+     * this task. Never load the URL as a tab first — that is what showed the
+     * in-app browser with the mp4 as a black page and the confirm sheet on top.
      */
     private fun redirectHandoffIfNeeded(intent: Intent?, fromCreate: Boolean): Boolean {
-        if (intent == null) return false
-        val url = intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT)
-        val internal = intent.getBooleanExtra("com.shekh.bddm.INTERNAL", false)
-        if (!HandoffPolicy.shouldConfirmFromBrowser(intent.action, url, intent.type, internal)) return false
+        if (intent == null || !isExternalManagerHandoff(intent)) return false
         val next = Intent(this, ShareActivity::class.java).apply {
             action = intent.action
             val d = intent.data
@@ -130,9 +129,51 @@ class BrowserActivity : ComponentActivity() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
         }
         startActivity(next)
+        overridePendingTransition(0, 0)
         moveTaskToBack(true)
-        if (fromCreate) finish()
+        overridePendingTransition(0, 0)
+        if (fromCreate) {
+            finish()
+            overridePendingTransition(0, 0)
+        }
         return true
+    }
+
+    private fun isExternalManagerHandoff(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val extras = stringExtras(intent)
+        val url = intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+        val internal = intent.getBooleanExtra("com.shekh.bddm.INTERNAL", false)
+        return HandoffPolicy.isExplicitComponentHandoff(
+            action = intent.action,
+            url = url,
+            mime = intent.type,
+            isInternalLaunch = internal,
+            extras = extras,
+            categories = intent.categories ?: emptySet(),
+            scheme = intent.data?.scheme,
+            extraText = intent.getStringExtra(Intent.EXTRA_TEXT),
+        ) || HandoffPolicy.shouldConfirmFromBrowser(
+            intent.action, url, intent.type, internal,
+            extras = extras,
+            categories = intent.categories ?: emptySet(),
+            scheme = intent.data?.scheme,
+            extraText = intent.getStringExtra(Intent.EXTRA_TEXT),
+        )
+    }
+
+    private fun stringExtras(intent: Intent): Map<String, String> {
+        val bundle = intent.extras ?: return emptyMap()
+        val out = mutableMapOf<String, String>()
+        for (key in bundle.keySet()) {
+            val v = bundle.get(key) ?: continue
+            when (v) {
+                is String -> if (v.isNotBlank()) out[key] = v
+                is Number -> out[key] = v.toString()
+                is Boolean -> out[key] = v.toString()
+            }
+        }
+        return out
     }
 
 }

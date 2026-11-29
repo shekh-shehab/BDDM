@@ -390,4 +390,69 @@ class HandoffPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun vivaldiAnonViewerCdnUrlWithFilenameExtrasIsAPopup() {
+        // Real 1.6.9 failure: https://fr2.anon-viewer.com/... has no file
+        // extension and no MIME. Vivaldi/Kiwi still send the URL as data and
+        // EXTRA_TEXT, plus com.android.extra.filename / filename / title.
+        // route() used to return Browser, so BrowserActivity loaded the mp4
+        // as a page and the in-app confirm sheet appeared on top.
+        val url = "https://fr2.anon-viewer.com/get?id=Lxmq&token=abc"
+        val extras = mapOf(
+            "android.intent.extra.TEXT" to url,
+            "com.android.extra.filename" to "anonyviewer.com_Instagram_pree.mp4",
+            "filename" to "anonyviewer.com_Instagram_pree.mp4",
+            "title" to "anonyviewer.com_Instagram_pree.mp4",
+        )
+        assertEquals(
+            HandoffPolicy.Route.Popup,
+            HandoffPolicy.route(
+                action = HandoffPolicy.ACTION_VIEW,
+                url = url,
+                mime = null,
+                extras = extras,
+                extraText = url,
+            ),
+        )
+        assertTrue(
+            HandoffPolicy.shouldConfirmFromBrowser(
+                HandoffPolicy.ACTION_VIEW, url, null, isInternalLaunch = false,
+                extras = extras, extraText = url,
+            ),
+        )
+        assertTrue(
+            HandoffPolicy.isExplicitComponentHandoff(
+                HandoffPolicy.ACTION_VIEW, url, mime = null,
+                extras = extras, extraText = url,
+            ),
+        )
+        assertFalse(
+            HandoffPolicy.isExplicitComponentHandoff(
+                HandoffPolicy.ACTION_VIEW, url, mime = null,
+                isInternalLaunch = true, extras = extras, extraText = url,
+            ),
+        )
+        val parsed = HandoffPolicy.parse(HandoffPolicy.ACTION_VIEW, url, url, null, extras)!!
+        assertEquals("anonyviewer.com_Instagram_pree.mp4", parsed.fileName)
+    }
+
+    @Test
+    fun explicitViewOfExtensionlessUrlOnBrowserOrMainIsStillAHandoff() {
+        // Even if Vivaldi omits the filename extras, an explicit ACTION_VIEW
+        // of a URL at MainActivity/BrowserActivity (no implicit VIEW filter)
+        // is a download-manager handoff, not "open this page in the browser".
+        val url = "https://fr2.anon-viewer.com/get?id=Lxmq&token=abc"
+        assertTrue(
+            HandoffPolicy.isExplicitComponentHandoff(
+                HandoffPolicy.ACTION_VIEW, url, mime = null, extraText = url,
+            ),
+        )
+        // ShareActivity is the implicit VIEW target: a bare page URL without
+        // download signals still means "open in the BDDM browser".
+        assertEquals(
+            HandoffPolicy.Route.Browser,
+            HandoffPolicy.route(HandoffPolicy.ACTION_VIEW, url, mime = null, extraText = url),
+        )
+    }
 }

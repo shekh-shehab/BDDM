@@ -135,7 +135,46 @@ object HandoffPolicy {
         if (DownloadTabPolicy.isLikelyDownloadUrl(u) || YtDlp.looksLikeMedia(u) || YtDlp.isHlsOrDash(u)) return true
         if (!extra(extras, "content-disposition", "Content-Disposition", "Content-disposition").isNullOrBlank()) return true
         if (parseSize(extra(extras, "content-length", "Content-Length", "Content-length", "size", "file_size", "fileSize")) > 0) return true
+        // Kiwi/Vivaldi DownloadDialogBridge always puts the suggested name here.
+        if (!extra(extras, "com.android.extra.filename", "filename").isNullOrBlank()) return true
+        extra(extras, "title")?.let { if (it.contains('.') && !it.startsWith("http", true)) return true }
         return false
+    }
+
+    /**
+     * True when another app started MainActivity or BrowserActivity by component
+     * (Vivaldi/Kiwi setClassName of the activity saved from ACTION_PICK_ACTIVITY)
+     * and handed over a URL to download. These activities have no implicit http
+     * VIEW filter, so an external ACTION_VIEW can only arrive this way.
+     * Internal forwards, APP_BROWSER and WEB_SEARCH are not handoffs.
+     */
+    fun isExplicitComponentHandoff(
+        action: String?,
+        url: String?,
+        mime: String? = null,
+        isInternalLaunch: Boolean = false,
+        extras: Map<String, String> = emptyMap(),
+        categories: Set<String> = emptySet(),
+        scheme: String? = null,
+        extraText: String? = null,
+    ): Boolean {
+        if (isInternalLaunch) return false
+        if (action == "android.intent.action.WEB_SEARCH") return false
+        if (action == "android.intent.action.MAIN" &&
+            categories.any { it.equals("android.intent.category.APP_BROWSER", true) } &&
+            !hasHandoffPayload(url, extraText, extras, scheme)
+        ) return false
+        if (action == ACTION_SEND || action == ACTION_SEND_MULTIPLE || action == ACTION_DOWNLOAD) {
+            return hasHandoffPayload(url, extraText, extras, scheme)
+        }
+        if (action == ACTION_VIEW) {
+            if (urlFrom(action, url, extraText, extras).isNullOrBlank() &&
+                (scheme ?: schemeOf(url)).orEmpty().lowercase() !in setOf("file", "content")
+            ) return false
+            return true
+        }
+        // getLaunchIntentForPackage + setData/EXTRA_TEXT lands as ACTION_MAIN.
+        return hasHandoffPayload(url, extraText, extras, scheme)
     }
 
     fun shouldConfirmFromBrowser(
