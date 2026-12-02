@@ -149,6 +149,7 @@ fun DownloadListScreen(
                             },
                             onRemove = { VideoJobs.remove(v.id) },
                             onOpenFile = { FileOpener.open(ctx, v.file) },
+                            onRename = { typed -> RenamedFiles.renameVideo(v, typed) },
                         )
                     }
                     items(filtered, key = { it.id }) { job ->
@@ -157,6 +158,7 @@ fun DownloadListScreen(
                             job,
                             onClick = { if (job.status == "Done") FileOpener.open(ctx, finishedPath(job)) else onOpen(job) },
                             onDetails = if (job.status == "Done") ({ onOpen(job) }) else null,
+                            onRename = if (job.status == "Done") ({ typed -> RenamedFiles.renameJob(job, java.io.File(finishedPath(job)), typed) }) else null,
                         )
                     }
                 }
@@ -198,9 +200,13 @@ private fun LaterCard(item: PendingDownload, onStart: () -> Unit, onRemove: () -
 }
 
 @Composable
-private fun VideoJobCard(v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit, onOpenFile: () -> Unit = {}) {
+private fun VideoJobCard(
+    v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit, onOpenFile: () -> Unit = {},
+    onRename: (String) -> String? = { null },
+) {
     val done = v.status == "Done" && v.file.isNotBlank()
     var showDetails by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
     val failed = v.status == "Error" || v.status == "Cancelled"
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
@@ -239,9 +245,20 @@ private fun VideoJobCard(v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit,
                 if (failed && v.errorDetail.isNotBlank()) TextButton(onClick = { showDetails = true }) { Text("Show details") }
                 if (failed) TextButton(onClick = onRetry) { Text(VideoMeta.retryLabel(v)) }
                 TextButton(onClick = onRemove) { Text("Remove") }
+                if (done) TextButton(onClick = { showRename = true }) { Text("Rename") }
                 if (done) TextButton(onClick = onOpenFile) { Text("Open") }
             }
         }
+    }
+    if (showRename) {
+        val f = java.io.File(v.file)
+        RenameDialog(
+            title = "Rename file",
+            initial = f.nameWithoutExtension,
+            extension = FileRename.extensionOf(f.name),
+            onDismiss = { showRename = false },
+            onConfirm = { typed -> onRename(typed).also { if (it == null) showRename = false } },
+        )
     }
     if (showDetails) {
         val clipboard = LocalClipboardManager.current
@@ -275,7 +292,9 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-fun JobCard(job: Job, onClick: () -> Unit, onDetails: (() -> Unit)? = null) {
+fun JobCard(job: Job, onClick: () -> Unit, onDetails: (() -> Unit)? = null, onRename: ((String) -> String?)? = null) {
+    var showRename by remember { mutableStateOf(false) }
+    val shownName = RenamedFiles.displayName(job)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surface)
@@ -284,7 +303,7 @@ fun JobCard(job: Job, onClick: () -> Unit, onDetails: (() -> Unit)? = null) {
             .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(job.name.ifBlank { job.url }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+            Text(shownName.ifBlank { job.url }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             StatusBadge(job.status)
         }
@@ -312,9 +331,19 @@ fun JobCard(job: Job, onClick: () -> Unit, onDetails: (() -> Unit)? = null) {
         if (onDetails != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDetails) { Text("Details") }
+                if (onRename != null) TextButton(onClick = { showRename = true }) { Text("Rename") }
                 TextButton(onClick = onClick) { Text("Open") }
             }
         }
+    }
+    if (showRename && onRename != null) {
+        RenameDialog(
+            title = "Rename file",
+            initial = shownName.substringBeforeLast('.', shownName),
+            extension = FileRename.extensionOf(shownName),
+            onDismiss = { showRename = false },
+            onConfirm = { typed -> onRename(typed).also { if (it == null) showRename = false } },
+        )
     }
 }
 
@@ -368,7 +397,7 @@ fun DetailScreen(job: Job, onBack: () -> Unit, onPause: () -> Unit, onResume: ()
         }
         Column(Modifier.padding(16.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(job.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 2)
+                Text(RenamedFiles.displayName(job), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 2)
                 StatusBadge(job.status)
             }
             Text(job.url, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -567,5 +596,5 @@ private fun SingleDownloadFields(p: PendingDownload, onChange: (PendingDownload)
 
 /** Where a finished engine download lives on the phone. */
 internal fun finishedPath(job: Job): String =
-    try { EngineHolder.engine?.filePath(job.id) } catch (_: Exception) { null }?.takeIf { it.isNotBlank() }
+    RenamedFiles.pathFor(job.id)?.takeIf { java.io.File(it).exists() } ?: try { EngineHolder.engine?.filePath(job.id) } catch (_: Exception) { null }?.takeIf { it.isNotBlank() }
         ?: java.io.File(job.dir, job.name).absolutePath

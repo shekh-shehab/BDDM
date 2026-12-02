@@ -1015,16 +1015,21 @@ private fun MediaPick.toPending(pageTitle: String = ""): PendingDownload {
     val title = BrowserAuth.readableTitle(group.title, BrowserAuth.readableTitle(raw.title, pageTitle, raw.url, page), m.url, page)
     val headers = BrowserAuth.headers(m.url, m.pageUrl.ifBlank { raw.pageUrl }, BrowserAuth.browserUserAgent())
     val referer = m.pageUrl.ifBlank { raw.pageUrl }
+    // Item 158: a name typed in the sheet wins over the automatic one (the extension is added when saving).
+    val fileName = MediaGrouping.fileNameFor(title, m.url, option.height)
     return when {
-        audioOnly -> PendingDownload(url = m.url, title = title, kind = PendingDownload.Kind.Video, qualityId = "audio:best", referer = referer, headers = headers)
+        audioOnly -> PendingDownload(url = m.url, title = title, kind = PendingDownload.Kind.Video, qualityId = "audio:best", referer = referer, headers = headers,
+            customName = FileRename.nameBeforeDownload(customName, true, ""))
         m.kind == MediaKind.DIRECT || m.kind == MediaKind.AUDIO -> PendingDownload(
             url = m.url, title = title, kind = PendingDownload.Kind.File,
-            fileName = MediaGrouping.fileNameFor(title, m.url, option.height),
+            fileName = fileName,
             referer = referer, size = option.sizeBytes, headers = headers,
+            customName = FileRename.nameBeforeDownload(customName, false, fileName),
         )
         else -> PendingDownload(
             url = m.url, title = title, kind = PendingDownload.Kind.Video,
             qualityId = if (option.height > 0) "h:${option.height}" else "best", referer = referer, headers = headers,
+            customName = FileRename.nameBeforeDownload(customName, true, ""),
         )
     }
 }

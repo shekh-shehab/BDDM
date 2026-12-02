@@ -85,7 +85,7 @@ object Downloads {
         val jobId = "v" + System.nanoTime().toString(36)
         VideoJobs.add(
             VideoJob(
-                id = jobId, url = item.url, title = item.customName.substringBeforeLast('.').ifBlank { item.title }.ifBlank { name },
+                id = jobId, url = item.url, title = (if (item.customName.isNotBlank()) name.substringBeforeLast('.') else item.title).ifBlank { item.title }.ifBlank { name },
                 referer = item.referer.ifBlank { headers["Referer"].orEmpty() }, format = item.qualityId,
                 dir = dir.absolutePath, outputName = name,
                 cookie = headers["Cookie"].orEmpty(),

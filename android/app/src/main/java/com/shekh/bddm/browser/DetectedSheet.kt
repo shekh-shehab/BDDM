@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.shekh.bddm.data.*
 
 /** What the user picked: one quality of one video. `audioOnly` converts to MP3. */
-data class MediaPick(val group: MediaGroup, val option: QualityOption, val audioOnly: Boolean = false)
+data class MediaPick(val group: MediaGroup, val option: QualityOption, val audioOnly: Boolean = false, val customName: String = "")
 
 /**
  * Item 112: modern "Found on this page" sheet. Variants of one video are grouped, the best
@@ -55,12 +55,14 @@ fun DetectedMediaSheet(
     val shown = remember(allGroups, sort, filter) { MediaGrouping.sort(MediaGrouping.filter(allGroups, filter), sort) }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     val choice = remember { mutableStateMapOf<String, Int>() }
+    // Item 158: names typed for a card before downloading (without extension); blank = automatic.
+    val names = remember { mutableStateMapOf<String, String>() }
     // Preselect the top result once.
     LaunchedEffect(allGroups.isNotEmpty()) {
         if (selected.isEmpty()) MediaGrouping.sort(allGroups, MediaSort.QUALITY).firstOrNull()?.let { selected[it.key] = true }
     }
     val picks = shown.filter { selected[it.key] == true }.map { g ->
-        MediaPick(g, g.options.getOrElse(choice[g.key] ?: 0) { g.best })
+        MediaPick(g, g.options.getOrElse(choice[g.key] ?: 0) { g.best }, customName = names[g.key].orEmpty())
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -133,12 +135,14 @@ fun DetectedMediaSheet(
                             g = g,
                             pageThumb = pageThumb,
                             pageTitle = pageTitle,
+                            customName = names[g.key].orEmpty(),
+                            onRename = { typed -> if (typed.isBlank()) names.remove(g.key) else names[g.key] = typed },
                             isSelected = selected[g.key] == true,
                             chosen = choice[g.key] ?: 0,
                             onToggle = { selected[g.key] = !(selected[g.key] ?: false) },
                             onChoose = { i -> choice[g.key] = i; selected[g.key] = true },
                             onPreview = { onPreview(MediaPick(g, g.options.getOrElse(choice[g.key] ?: 0) { g.best })) },
-                            onAudio = { onDownload(listOf(MediaPick(g, g.best, audioOnly = true)), false) },
+                            onAudio = { onDownload(listOf(MediaPick(g, g.best, audioOnly = true, customName = names[g.key].orEmpty())), false) },
                             onCopy = { onCopy(g.options.getOrElse(choice[g.key] ?: 0) { g.best }.item.url) },
                             onRemove = { onRemove(g.urls.ifEmpty { g.options.map { it.item.url } }.distinct()); selected.remove(g.key) },
                         )
@@ -177,6 +181,8 @@ private fun MediaCard(
     g: MediaGroup,
     pageThumb: String,
     pageTitle: String,
+    customName: String,
+    onRename: (String) -> Unit,
     isSelected: Boolean,
     chosen: Int,
     onToggle: () -> Unit,
@@ -189,6 +195,9 @@ private fun MediaCard(
     val opt = g.options.getOrElse(chosen) { g.best }
     val border = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
     var more by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    val autoName = BrowserAuth.readableTitle(g.title, pageTitle, opt.item.url, opt.item.tabUrl.ifBlank { opt.item.pageUrl })
+    val fileExt = if (g.kind == MediaKind.DIRECT || g.kind == MediaKind.AUDIO) MediaClassifier.extension(opt.item.url).ifBlank { "mp4" } else "mp4"
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
             .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
@@ -201,7 +210,7 @@ private fun MediaCard(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 // Item 133: never show "master.m3u8" when the page has a real title.
-                Text(BrowserAuth.readableTitle(g.title, pageTitle, opt.item.url, opt.item.tabUrl.ifBlank { opt.item.pageUrl }), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(customName.ifBlank { autoName }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     QualityChip(opt.label, opt.height, g.kind)
@@ -225,6 +234,8 @@ private fun MediaCard(
                             DropdownMenuItem(text = { Text("Audio only (MP3)") }, leadingIcon = { Icon(Icons.Default.MusicNote, null) },
                                 onClick = { more = false; onAudio() })
                         }
+                        DropdownMenuItem(text = { Text("Rename before download") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                            onClick = { more = false; showRename = true })
                         DropdownMenuItem(text = { Text("Copy link") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
                             onClick = { more = false; onCopy() })
                         DropdownMenuItem(text = { Text("Remove from list") }, leadingIcon = { Icon(Icons.Default.Delete, null) },
@@ -247,6 +258,25 @@ private fun MediaCard(
                 }
             }
         }
+    }
+    if (showRename) {
+        com.shekh.bddm.ui.RenameDialog(
+            title = "Name this download",
+            initial = customName.ifBlank { autoName },
+            extension = fileExt,
+            confirmLabel = "Save name",
+            onDismiss = { showRename = false },
+            onConfirm = { typed ->
+                when (val c = FileRename.check(typed, "x.$fileExt")) {
+                    is FileRename.Check.Bad -> c.message
+                    is FileRename.Check.Ok -> {
+                        onRename(if (c.stem == autoName) "" else c.stem)
+                        showRename = false
+                        null
+                    }
+                }
+            },
+        )
     }
 }
 

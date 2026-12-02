@@ -63,11 +63,17 @@ object UniqueFileNames {
     fun suggested(title: String, url: String, height: Int = 0, ext: String = "mp4"): String {
         val urlName = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
         val urlStem = YtDlpNames.safe(urlName.substringBeforeLast('.'))
-        var base = YtDlpNames.safe(title).let { t ->
-            if (t.isBlank() || t.equals(urlName, true) || t.equals(urlStem, true) || t.startsWith("http")) urlStem else t
-        }.ifBlank { "video" }
-        val tag = distinguisher(url)
-        if (tag.isNotBlank() && !base.contains(tag, ignoreCase = true)) base = "$base $tag"
+        val cleanTitle = YtDlpNames.safe(title)
+        val titleIsUsable = !(cleanTitle.isBlank() || cleanTitle.equals(urlName, true) || cleanTitle.equals(urlStem, true) ||
+            cleanTitle.startsWith("http"))
+        var base = (if (titleIsUsable) cleanTitle else urlStem).ifBlank { "video" }
+        // Item 157: a real title is the name ("Fool Night - Episode 1.mp4"), not "... 127d7571d04dc09c". Two files with
+        // the same title get " (1)" from [allocate]. The short id from the link is only used when the name
+        // itself came from the link or is "video", so unnamed downloads from different links stay apart.
+        if (!titleIsUsable) {
+            val tag = distinguisher(url)
+            if (tag.isNotBlank() && !base.contains(tag, ignoreCase = true)) base = "$base $tag"
+        }
         val q = if (height > 0 && !base.contains("${height}p")) " ${qualityLabel(height)}" else ""
         val e = ext.trimStart('.').ifBlank { "mp4" }
         return "$base$q.$e"

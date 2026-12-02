@@ -217,7 +217,12 @@ fun AppRoot() {
                 onPause = { EngineHolder.engine?.pause(detail!!.id); EngineHolder.refresh() },
                 onResume = { EngineHolder.engine?.resume(detail!!.id); EngineHolder.refresh() },
                 onDelete = { also ->
+                    val renamed = com.shekh.bddm.data.RenamedFiles.pathFor(detail!!.id)
                     EngineHolder.engine?.delete(detail!!.id, also)
+                    if (renamed != null) {
+                        if (also) try { java.io.File(renamed).delete() } catch (_: Exception) {}
+                        com.shekh.bddm.data.RenamedFiles.clear(detail!!.id)
+                    }
                     EngineHolder.refresh()
                     detail = null
                 },

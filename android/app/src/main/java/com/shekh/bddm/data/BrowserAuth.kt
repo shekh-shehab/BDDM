@@ -228,12 +228,50 @@ object BrowserAuth {
         return t
     }
 
+    private val episodeMarker = Regex(
+        """(?i)(\bepisode\b|\bep\.?\s*\d|\bseason\b|\bs\d{1,2}\s*e\d{1,3}\b|\bpart\s*\d|\bchapter\s*\d)""",
+    )
+    fun hasEpisodeMarker(t: String): Boolean = episodeMarker.containsMatchIn(t)
+
+    /** "/watch/fool-night-faef2/ep-1" -> 1, "/episode-12-title" -> 12; null when the link has no episode. */
+    fun episodeFromUrl(pageUrl: String): Int? {
+        val path = pageUrl.substringBefore('?').substringBefore('#').substringAfter("://", pageUrl).substringAfter('/', "")
+        for (seg in path.split('/').filter { it.isNotEmpty() }.asReversed()) {
+            val m = Regex("""(?i)^(?:ep|episode)[-_]?(\d{1,4})(?:[-_].*)?$""").matchEntire(seg) ?: continue
+            return m.groupValues[1].toIntOrNull()
+        }
+        return null
+    }
+
+    private fun foldTitle(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    /**
+     * Item 157: a player frame can name only the show ("Fool Night") while the tab title or link says which
+     * episode it is. When the chosen name is the start of the cleaned tab title, use the longer tab title; when
+     * the tab title has no episode either but the link does (/ep-1), add " - Episode N".
+     */
+    fun completeWithPage(chosen: String, pageTitle: String, pageUrl: String): String {
+        val c = chosen.trim()
+        if (c.isEmpty() || hasEpisodeMarker(c)) return c
+        val page = cleanPageTitle(pageTitle, pageUrl)
+        val nc = foldTitle(c)
+        if (page.isBlank() || nc.isEmpty() || isGenericPlayerTitle(page)) return c
+        val np = foldTitle(page)
+        if (!np.startsWith(nc)) return c
+        if (np.length > nc.length && hasEpisodeMarker(page)) return page
+        if (!hasEpisodeMarker(page)) {
+            val ep = episodeFromUrl(pageUrl) ?: return c
+            return "$c - Episode $ep"
+        }
+        return c
+    }
+
     fun readableTitle(title: String, pageTitle: String, url: String = "", pageUrl: String = ""): String {
         val t = title.trim()
         val cleanedT = cleanPageTitle(t, pageUrl)
         val page = cleanPageTitle(pageTitle, pageUrl)
         fun good(x: String) = x.isNotBlank() && !isGenericPlayerTitle(x)
-        if (good(t)) return if (good(cleanedT)) cleanedT else t
+        if (good(t)) return completeWithPage(if (good(cleanedT)) cleanedT else t, pageTitle, pageUrl)
         if (good(page)) return page
         if (good(pageTitle)) return pageTitle.trim()
         val file = url.substringBefore('?').substringBefore('#').substringAfterLast('/')

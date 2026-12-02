@@ -61,20 +61,29 @@ class UniqueFileNamesTest {
     }
 
     @Test
-    fun samePathDifferentIdQueryGetsDistinctSuggestedNames() {
+    fun samePathDifferentIdQueryKeepsTheTitleAndNumbersTheSecondFile() {
+        // Item 157: a real title is the file name; no id from the link is glued on.
         val a = UniqueFileNames.suggested("Show", "https://cdn.example.com/get?id=aaa111&token=t1")
         val b = UniqueFileNames.suggested("Show", "https://cdn.example.com/get?id=bbb222&token=t2")
-        assertEquals("Show aaa111.mp4", a)
-        assertEquals("Show bbb222.mp4", b)
-        assertNotEquals(a, b)
+        assertEquals("Show.mp4", a)
+        assertEquals("Show.mp4", b)
+        assertEquals("Show.mp4", UniqueFileNames.allocate(dir, a))
+        assertEquals("Show (1).mp4", UniqueFileNames.allocate(dir, b))
     }
 
     @Test
-    fun differentPathFoldersStayDistinct() {
+    fun differentPathFoldersWithATitleStayDistinctThroughAllocate() {
         val a = UniqueFileNames.suggested("Page", "https://cdn.example.com/transcode/vidAAA/master.m3u8?t=1")
         val b = UniqueFileNames.suggested("Page", "https://cdn.example.com/transcode/vidBBB/master.m3u8?t=2")
-        assertEquals("Page vidAAA.mp4", a)
-        assertEquals("Page vidBBB.mp4", b)
+        assertEquals("Page.mp4", a)
+        assertEquals("Page.mp4", b)
+        assertNotEquals(UniqueFileNames.allocate(dir, a), UniqueFileNames.allocate(dir, b))
+    }
+
+    @Test
+    fun withoutATitleTheIdFromTheLinkStillKeepsDownloadsApart() {
+        assertEquals("master vidAAA.mp4", UniqueFileNames.suggested("", "https://cdn.example.com/transcode/vidAAA/master.m3u8?t=1"))
+        assertEquals("master vidBBB.mp4", UniqueFileNames.suggested("master.m3u8", "https://cdn.example.com/transcode/vidBBB/master.m3u8?t=2"))
     }
 
     @Test
