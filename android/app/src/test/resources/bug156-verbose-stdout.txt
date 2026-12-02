@@ -1,0 +1,26 @@
+[generic] Extracting URL: http://127.0.0.1:8765/master.m3u8
+[generic] master: Downloading webpage
+[generic] master: Downloading m3u8 information
+[generic] master: Checking m3u8 live status
+[info] master: Downloading 1 format(s): 120p+aac-English
+[hlsnative] Downloading m3u8 manifest
+[hlsnative] Total fragments: 1
+[download] Destination: /tmp/b156/force/verbose/File 185430 - MegaPlay.f120p.mp4
+[download]   5.8% of ~  17.26KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  16.4% of ~  18.26KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  34.6% of ~  20.26KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  61.8% of ~  24.26KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  53.5% of ~  32.26KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  50.0% of ~  34.52KiB at      0.00B/s ETA Unknown (frag 1/1)
+[download] 100% of   17.26KiB in 00:00:00 at 2.58MiB/s
+[hlsnative] Downloading m3u8 manifest
+[hlsnative] Total fragments: 1
+[download] Destination: /tmp/b156/force/verbose/File 185430 - MegaPlay.faac-English.mp4
+[download]   5.0% of ~  20.20KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  14.2% of ~  21.20KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  30.2% of ~  23.20KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  55.2% of ~  27.20KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  57.4% of ~  35.20KiB at      0.00B/s ETA Unknown (frag 0/1)
+[download]  50.0% of ~  40.39KiB at      0.00B/s ETA Unknown (frag 1/1)
+[download] 100% of   20.20KiB in 00:00:00 at 3.90MiB/s
+[Merger] Merging formats into "/tmp/b156/force/verbose/File 185430 - MegaPlay.mp4"

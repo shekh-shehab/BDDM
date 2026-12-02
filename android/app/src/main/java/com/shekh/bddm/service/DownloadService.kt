@@ -316,13 +316,14 @@ class DownloadService : Service() {
                 return
             } catch (t: Throwable) {
                 if (VideoJobs.get(jobId)?.status == "Cancelled") return
-                val full = t.message ?: "Download failed"
-                val raw = YtDlpErrors.shortMessage(full)
+                val captured = t as? YtDlpDownloadException
+                val full = captured?.detail ?: (t.message ?: "Download failed")
+                val raw = captured?.short ?: YtDlpErrors.shortMessage(full)
                 val blocked = isBlockedDownload(raw) || raw == BrowserAuth.staleStreamMessage()
                 // Bug 153: when every Referer was refused, say what is really going on instead of "expired".
                 val msg = if (blocked && allRefused) Referers.ONLY_OWN_PLAYER else if (isBlockedDownload(raw)) BrowserAuth.staleStreamMessage() else raw
-                // Bug 156: keep the last lines of yt-dlp/ffmpeg so Show details can display them.
-                val detail = YtDlpErrors.detail(full)
+                // Bug 156: Show details gets stdout+stderr (last 150 lines) already built by YtDlp.download.
+                val detail = captured?.detail ?: YtDlpErrors.report("", full, dir, outputName.ifBlank { title })
                 if (attempt < maxAttempts) {
                     // Bug 109: a transient first-attempt failure is retried automatically.
                     attempt++

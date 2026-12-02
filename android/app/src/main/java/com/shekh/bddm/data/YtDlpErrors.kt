@@ -1,22 +1,30 @@
 package com.shekh.bddm.data
 
 import java.io.File
+import java.io.IOException
 
 /**
- * Bug 156 diagnostic: the download card only shows the last line of a yt-dlp
- * failure (for example "Error opening output files: Invalid argument"), which
- * hides the ffmpeg lines above it. [detail] keeps the last [DETAIL_LINES] of
- * the raw error so the list can offer "Show details". [leftoverParts] finds
- * the files `--keep-video` leaves after a merge, so a successful download can
- * delete them while a failed one keeps them for Retry.
+ * Bug 156 diagnostic: yt-dlp without --verbose writes only one line to stderr
+ * ("ERROR: Postprocessing: Error opening output files: Invalid argument").
+ * The ffmpeg command and ffmpeg's own stderr are printed only with --verbose,
+ * and only on stderr. youtubedl-android's exception carries stderr alone;
+ * stdout (progress, "Merging formats into…") arrives through the callback.
+ *
+ * [report] builds the Show details text: folder/file/storage header plus the
+ * last [DETAIL_LINES] of stdout and stderr, with cookies stripped.
  */
+class YtDlpDownloadException(val short: String, val detail: String) : IOException(short)
+
 object YtDlpErrors {
-    const val DETAIL_LINES = 40
+    const val DETAIL_LINES = 150
 
     /** The one-line text already shown on the card and in the notification. */
-    fun shortMessage(raw: String): String =
-        raw.lineSequence().lastOrNull { it.isNotBlank() }?.trim()?.take(300)
-            ?.ifBlank { null } ?: "Download failed"
+    fun shortMessage(raw: String): String {
+        val lines = raw.replace("\r\n", "\n").replace('\r', '\n')
+            .lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+        if (lines.isEmpty()) return "Download failed"
+        return (lines.lastOrNull { it.startsWith("ERROR:") } ?: lines.last()).take(300)
+    }
 
     /** Last [maxLines] lines of [raw], trailing blank lines dropped. */
     fun detail(raw: String, maxLines: Int = DETAIL_LINES): String {
@@ -26,6 +34,49 @@ object YtDlpErrors {
         if (end < 0) return ""
         val start = (end - maxLines + 1).coerceAtLeast(0)
         return lines.subList(start, end + 1).joinToString("\n")
+    }
+
+    /** stdout first, then stderr, skipping a second copy of stderr if it is already in stdout. */
+    fun combineLogs(stdout: String, stderr: String): String {
+        val out = stdout.replace("\r\n", "\n").replace('\r', '\n').trimEnd()
+        val err = stderr.replace("\r\n", "\n").replace('\r', '\n').trimEnd()
+        if (out.isBlank()) return err
+        if (err.isBlank()) return out
+        if (out.contains(err)) return out
+        return out + "\n" + err
+    }
+
+    /**
+     * Phone built-in shared storage (Download/, /sdcard, /storage/emulated/0)
+     * vs a SAF tree or any other custom folder. Never inspect file contents.
+     */
+    fun storageKind(path: String): String {
+        val p = path.replace('\\', '/').lowercase()
+        val internal = p.startsWith("/storage/emulated/") ||
+            p.startsWith("/sdcard") ||
+            p.startsWith("/storage/self/primary") ||
+            p.startsWith("/mnt/sdcard")
+        return if (internal) "internal storage" else "SAF/custom folder"
+    }
+
+    fun contextHeader(dir: File, fileName: String): String {
+        val folder = dir.absolutePath
+        val name = File(fileName).name.ifBlank { fileName }
+        return "Folder: $folder\nFile: $name\nStorage: ${storageKind(folder)}"
+    }
+
+    /** Strip cookie header values and --cookies arguments; keep everything else. */
+    fun sanitize(raw: String): String {
+        if (raw.isEmpty()) return raw
+        return raw
+            .replace(Regex("(?i)Cookie:\\s*[^\\s'\"]+"), "Cookie:(redacted)")
+            .replace(Regex("(?i)--cookies(?:\\s+|['\",\\s]+)[^\\s'\"]+"), "--cookies (redacted)")
+    }
+
+    fun report(stdout: String, stderr: String, dir: File, fileName: String, maxLines: Int = DETAIL_LINES): String {
+        val body = sanitize(detail(combineLogs(stdout, stderr), maxLines))
+        val head = contextHeader(dir, fileName)
+        return if (body.isBlank()) head else head + "\n\n" + body
     }
 
     /**

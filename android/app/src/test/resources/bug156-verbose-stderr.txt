@@ -1,0 +1,55 @@
+[debug] Command-line config: ['-o', '/tmp/b156/force/verbose/File 185430 - MegaPlay.%(ext)s', '--ffmpeg-location', '/tmp/b156/wrap/ffmpeg', '--no-cache-dir', '--no-playlist', '--no-mtime', '--newline', '--retries', '5', '--fragment-retries', '10', '--concurrent-fragments', '12', '--merge-output-format', 'mp4', '--keep-video', '-f', 'bv*+ba/b', '--verbose', 'http://127.0.0.1:8765/master.m3u8']
+[debug] Encodings: locale UTF-8, fs utf-8, pref UTF-8, out utf-8 (dumb,No ANSI), error utf-8 (dumb,No ANSI), screen utf-8 (dumb,No ANSI)
+[debug] yt-dlp version stable@2026.11.23 from yt-dlp/yt-dlp [696c0673e] (zip)
+[debug] Python 3.13.5 (CPython x86_64 64bit) - Linux-6.12.113+-x86_64-with-glibc2.41 (OpenSSL 3.5.9 29 Sep 2026, glibc 2.41)
+[debug] exe versions: ffmpeg 7.1.5-0 (setts)
+[debug] Optional libraries: certifi-2026.11.20, requests-2.34.2, sqlite3-3.46.1, urllib3-2.8.0, yt_dlp_ejs-0.8.0
+[debug] JS runtimes: none
+[debug] Proxy map: {}
+[debug] Request Handlers: urllib, requests
+[debug] Plugin directories: none
+[debug] Loaded 1744 extractors
+[debug] Identified a direct video link
+[debug] Formats sorted by: hasvid, ie_pref, lang, quality, res, fps, hdr:12(7), vcodec, channels, acodec, size, br, asr, proto, vext, aext, hasaud, source, id
+[debug] Invoking hlsnative downloader on "http://127.0.0.1:8765/v.m3u8"
+[debug] Invoking hlsnative downloader on "http://127.0.0.1:8765/a.m3u8"
+[debug] ffmpeg command line: /tmp/b156/wrap/ffmpeg -i 'file:/tmp/b156/force/verbose/File 185430 - MegaPlay.faac-English.mp4'
+[debug] ffmpeg command line: /tmp/b156/wrap/ffmpeg -y -loglevel repeat+info -i 'file:/tmp/b156/force/verbose/File 185430 - MegaPlay.f120p.mp4' -i 'file:/tmp/b156/force/verbose/File 185430 - MegaPlay.faac-English.mp4' -c copy -map 0:v:0 -map 1:a:0 -bsf:a:0 aac_adtstoasc -movflags +faststart 'file:/tmp/b156/force/verbose/File 185430 - MegaPlay.temp.mp4'
+[debug] [forced-fail] ffmpeg invoked for merge
+ffmpeg version WRAPPER (forced merge failure)
+Command: /tmp/b156/wrap/ffmpeg -y -loglevel repeat+info -i file:/tmp/b156/force/verbose/File 185430 - MegaPlay.f120p.mp4 -i file:/tmp/b156/force/verbose/File 185430 - MegaPlay.faac-English.mp4 -c copy -map 0:v:0 -map 1:a:0 -bsf:a:0 aac_adtstoasc -movflags +faststart file:/tmp/b156/force/verbose/File 185430 - MegaPlay.temp.mp4
+[AVFormatContext @ 0x1] Unable to choose an output format for the merge temp file
+[out#0 @ 0x2] Error initializing the muxer: Invalid argument
+Error opening output file (forced).
+Error opening output files: Invalid argument
+
+ERROR: Postprocessing: Error opening output files: Invalid argument
+Traceback (most recent call last):
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/YoutubeDL.py", line 3662, in process_info
+    replace_info_dict(self.post_process(dl_filename, info_dict, files_to_move))
+                      ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/YoutubeDL.py", line 3848, in post_process
+    info = self.run_all_pps('post_process', info, additional_pps=info.get('__postprocessors'))
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/YoutubeDL.py", line 3830, in run_all_pps
+    info = self.run_pp(pp, info)
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/YoutubeDL.py", line 3808, in run_pp
+    files_to_delete, infodict = pp.run(infodict)
+                                ~~~~~~^^^^^^^^^^
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/postprocessor/common.py", line 23, in run
+    ret = func(self, info, *args, **kwargs)
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/postprocessor/common.py", line 128, in wrapper
+    return func(self, info)
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/postprocessor/ffmpeg.py", line 841, in run
+    self.run_ffmpeg_multiple_files(info['__files_to_merge'], temp_filename, args)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/postprocessor/ffmpeg.py", line 322, in run_ffmpeg_multiple_files
+    return self.real_run_ffmpeg(
+           ~~~~~~~~~~~~~~~~~~~~^
+        [(path, []) for path in input_paths],
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        [(out_path, opts)], **kwargs)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/b156/yt-dlp-latest/yt_dlp/postprocessor/ffmpeg.py", line 360, in real_run_ffmpeg
+    raise FFmpegPostProcessorError(stderr.strip().splitlines()[-1])
+yt_dlp.postprocessor.ffmpeg.FFmpegPostProcessorError: Error opening output files: Invalid argument
+

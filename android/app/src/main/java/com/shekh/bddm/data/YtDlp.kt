@@ -358,6 +358,10 @@ object YtDlp {
             // Bug 156: keep video/audio parts if the merge fails so Retry can finish without downloading again.
             // Successful runs delete them in DownloadService via YtDlpErrors.cleanupLeftovers.
             req.addOption("--keep-video")
+            // Bug 156: without --verbose, yt-dlp's stderr is only the last ERROR line.
+            // ffmpeg's command and its own stderr are printed only with --verbose (confirmed
+            // on a forced merge failure). Cheap: no extra network, just more log lines.
+            req.addOption("--verbose")
             if (formatId == "best" || formatId.isBlank()) {
                 req.addOption("-f", "bv*+ba/b")
             } else if (formatId.startsWith("h:")) {
@@ -371,19 +375,33 @@ object YtDlp {
         }
         var lastFile: File? = null
         val started = System.currentTimeMillis()
+        // youtubedl-android delivers stdout lines to this callback; stderr is only in the exception.
+        val stdoutLines = ArrayDeque<String>()
+        fun keepStdout(line: String) {
+            if (line.isBlank()) return
+            if (stdoutLines.size >= YtDlpErrors.DETAIL_LINES) stdoutLines.removeFirst()
+            stdoutLines.addLast(line)
+        }
+        try {
         useLock.read {
         YoutubeDL.getInstance().execute(req, processId) { progress, etaInSeconds, line ->
             if (line != null) {
+                keepStdout(line)
                 val dest = Regex("Destination: (.+)").find(line)?.groupValues?.getOrNull(1)
                 if (dest != null) lastFile = File(dest.trim())
-            }
-            if (line != null) {
                 Regex("Merging formats into \"(.+)\"").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
                 Regex("\\[ExtractAudio\\] Destination: (.+)").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
                 Regex("\\[download\\] (.+) has already been downloaded").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
             }
             onProgress(progress, etaInSeconds.toLong(), line ?: "")
         }
+        }
+        } catch (t: Throwable) {
+            if (t is InterruptedException || t is YoutubeDL.CanceledException) throw t
+            val stdout = stdoutLines.joinToString("\n")
+            val stderr = t.message.orEmpty()
+            val detail = YtDlpErrors.report(stdout, stderr, dir, allocated)
+            throw YtDlpDownloadException(YtDlpErrors.shortMessage(stderr.ifBlank { stdout }), detail)
         }
         if (lastFile != null && lastFile!!.exists()) return lastFile!!
         // pick the newest file in dir as a fallback
