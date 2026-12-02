@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
@@ -29,13 +30,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Item 138: Vivaldi/Kiwi start the saved component with setClassName — often
-        // this launcher activity — and put the file URL in data / EXTRA_TEXT.
+        // this activity (it used to be the launcher) — and put the file URL in data / EXTRA_TEXT.
         // Switch to the translucent theme and skip all UI so the main screen never appears.
         if (isExternalHandoff(intent)) {
             setTheme(R.style.Theme_BDDM_Handoff)
         }
         super.onCreate(savedInstanceState)
         if (divertHandoff(intent, fromCreate = true)) return
+        if (forwardLauncherToBrowser(intent)) return
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -48,6 +50,44 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (divertHandoff(intent, fromCreate = false)) return
+        if (forwardLauncherToBrowser(intent)) return
+    }
+
+    /**
+     * Item 119: an old home-screen shortcut may still name this activity.
+     * Open the browser instead. Notifications and the browser's Downloads
+     * entry do not carry the LAUNCHER category, so they stay here.
+     */
+    private fun forwardLauncherToBrowser(intent: Intent?): Boolean {
+        if (intent == null) return false
+        if (!LaunchPolicy.shouldForwardLauncherToBrowser(
+                action = intent.action,
+                categories = intent.categories ?: emptySet(),
+                url = intent.dataString ?: intent.getStringExtra(Intent.EXTRA_TEXT),
+                extraText = intent.getStringExtra(Intent.EXTRA_TEXT),
+                extras = stringExtras(intent),
+                scheme = intent.data?.scheme,
+                isInternalLaunch = intent.getBooleanExtra("com.shekh.bddm.INTERNAL", false),
+            )
+        ) return false
+        if (isTaskRoot) {
+            startActivity(
+                Intent(this, BrowserActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    .putExtra("com.shekh.bddm.INTERNAL", true),
+            )
+        }
+        finish()
+        overridePendingTransition(0, 0)
+        return true
+    }
+
+    /** Browser tab: return to the in-app browser without starting a second copy when it is already underneath. */
+    fun leaveToBrowser() {
+        if (LaunchPolicy.leaveDownloads(isTaskRoot) == LaunchPolicy.LeaveDownloads.START_BROWSER) {
+            startActivity(Intent(this, BrowserActivity::class.java).putExtra("com.shekh.bddm.INTERNAL", true))
+        }
+        finish()
     }
 
     /**
@@ -160,6 +200,14 @@ fun AppRoot() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val host = ctx as? MainActivity
+    // When Downloads is the task root (rare: notification without a parent stack),
+    // Back should still open the browser instead of leaving the app (item 119).
+    // When the browser is underneath, this stays disabled so system Back just finishes.
+    BackHandler(enabled = detail == null && !showAdd && !sheetOpen && host?.isTaskRoot == true) {
+        host?.leaveToBrowser()
+    }
+
     BDDMTheme(prefs.theme) {
         if (detail != null) {
             DetailScreen(
@@ -180,7 +228,7 @@ fun AppRoot() {
                         NavigationBarItem(selected = tab == 0, onClick = { tab = 0 },
                             icon = { Icon(Icons.Outlined.Download, null) }, label = { Text("Downloads") })
                         NavigationBarItem(selected = false, onClick = {
-                            ctx.startActivity(Intent(ctx, BrowserActivity::class.java))
+                            (ctx as? MainActivity)?.leaveToBrowser()
                         }, icon = { Icon(Icons.Outlined.Language, null) }, label = { Text("Browser") })
                         NavigationBarItem(selected = tab == 2, onClick = { tab = 2 },
                             icon = { Icon(Icons.Outlined.Settings, null) }, label = { Text("Settings") })

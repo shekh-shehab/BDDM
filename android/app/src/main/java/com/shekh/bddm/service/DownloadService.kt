@@ -8,6 +8,7 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.TaskStackBuilder
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import com.shekh.bddm.BDDMApp
@@ -70,10 +71,7 @@ class DownloadService : Service() {
     data class Status(val title: String, val text: String, val percent: Int, val active: Int, val queued: Int)
 
     private fun showStatus(s: Status) {
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val open = openDownloadsPending(0)
         val b = NotificationCompat.Builder(this, BDDMApp.CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(s.title)
@@ -198,9 +196,7 @@ class DownloadService : Service() {
     }
 
     private fun notify(id: Int, title: String, text: String) {
-        val open = PendingIntent.getActivity(
-            this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val open = openDownloadsPending(1)
         val n = NotificationCompat.Builder(this, BDDMApp.CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(title.ifBlank { "BDDM" })
@@ -209,6 +205,15 @@ class DownloadService : Service() {
             .setAutoCancel(true)
             .build()
         try { NotificationManagerCompat.from(this).notify(id, n) } catch (_: SecurityException) {}
+    }
+
+
+    /** Notification taps open the downloads list; the browser is underneath so Back returns to it (item 119). */
+    private fun openDownloadsPending(requestCode: Int): PendingIntent {
+        val downloads = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return TaskStackBuilder.create(this)
+            .addNextIntentWithParentStack(downloads)
+            .getPendingIntent(requestCode, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)!!
     }
 
     /** Start any queued video jobs that are not already running. */

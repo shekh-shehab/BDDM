@@ -27,13 +27,13 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
+            android:parentActivityName=".browser.BrowserActivity"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- Item 119: the home icon opens BrowserActivity. This screen is
+                 the downloads list, still started from the browser menu,
+                 notifications, and leftover explicit component launches. -->
         </activity>
 
         <activity
@@ -49,6 +49,11 @@
                  main task it shares an affinity with) to the front. Pages the
                  user explicitly opens in BDDM still arrive via APP_BROWSER /
                  WEB_SEARCH, or are forwarded from ShareActivity. -->
+            <!-- Item 119: tapping the BDDM icon opens the in-app browser. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.APP_BROWSER" />

@@ -165,7 +165,7 @@ fun DetectedMediaSheet(
                     )
                 }
             }
-            TextButton(onClick = onOpenDownloads, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Open BDDM downloads") }
+            TextButton(onClick = onOpenDownloads, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(LaunchPolicy.MENU_OPEN_DOWNLOADS) }
         }
     }
 }

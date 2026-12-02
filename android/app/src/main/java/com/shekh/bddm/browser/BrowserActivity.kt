@@ -493,9 +493,9 @@ fun BrowserRoot(act: BrowserActivity) {
                     }
                     IconButton(onClick = { showMenu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                     DropdownMenu(showMenu, { showMenu = false }) {
-                        // Item 111: a clear way back to the download list.
+                        // Item 119: the downloads list lives here, not behind the app icon.
                         DropdownMenuItem(
-                            text = { Text("BDDM downloads") },
+                            text = { Text(LaunchPolicy.MENU_DOWNLOADS) },
                             leadingIcon = { Icon(Icons.Default.Download, null) },
                             onClick = { showMenu = false; openDownloads(act) },
                         )
@@ -859,7 +859,8 @@ internal fun recordRequest(tabId: String, request: WebResourceRequest, pageHost:
 }
 
 private fun openDownloads(act: BrowserActivity) {
-    act.startActivity(Intent(act, com.shekh.bddm.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    // Same task, no NEW_TASK: system Back returns to the browser (item 119).
+    act.startActivity(Intent(act, com.shekh.bddm.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
 }
 
 /** Item 53: Android's print dialog offers "Save as PDF" and lets the user pick the folder. */
