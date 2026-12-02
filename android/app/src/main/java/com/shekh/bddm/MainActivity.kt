@@ -74,7 +74,8 @@ class MainActivity : ComponentActivity() {
             startActivity(
                 Intent(this, BrowserActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    .putExtra("com.shekh.bddm.INTERNAL", true),
+                    .putExtra("com.shekh.bddm.INTERNAL", true)
+                    .putExtra(LaunchPolicy.EXTRA_NEW_TAB, true),
             )
         }
         finish()

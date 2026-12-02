@@ -9,6 +9,42 @@ object LaunchPolicy {
     const val MENU_DOWNLOADS = "Downloads"
     const val MENU_OPEN_DOWNLOADS = "Open Downloads"
 
+    /** Item 149: sent by the launcher entry so the browser opens a new tab with the address bar focused. */
+    const val EXTRA_NEW_TAB = "com.shekh.bddm.NEW_TAB"
+
+    enum class LauncherRoute { NewTab, Popup, Browser }
+
+    /**
+     * Item 149: where an intent that reached the home-screen icon entry goes.
+     * A plain icon tap (MAIN + LAUNCHER, no link) always opens a new tab. A link or file handed
+     * over through the same entry (Vivaldi / Kiwi) still goes to the confirm popup or the browser,
+     * exactly as before.
+     */
+    fun launcherRoute(
+        action: String?,
+        categories: Set<String> = emptySet(),
+        url: String? = null,
+        mime: String? = null,
+        extraText: String? = null,
+        extras: Map<String, String> = emptyMap(),
+        scheme: String? = null,
+        isInternalLaunch: Boolean = false,
+    ): LauncherRoute {
+        if (HandoffPolicy.isPlainLauncherTap(action, url, extraText, extras, categories, scheme)) return LauncherRoute.NewTab
+        if (HandoffPolicy.isExplicitComponentHandoff(action, url, mime, isInternalLaunch, extras, categories, scheme, extraText)) return LauncherRoute.Popup
+        return when (HandoffPolicy.route(action, url, mime, isInternalLaunch, extras, categories, scheme, extraText)) {
+            HandoffPolicy.Route.Popup -> LauncherRoute.Popup
+            HandoffPolicy.Route.Browser -> LauncherRoute.Browser
+            HandoffPolicy.Route.None -> LauncherRoute.NewTab
+        }
+    }
+
+    enum class NewTabAction { ReuseBlank, Add }
+
+    /** Item 149: tapping the icon again must not pile up empty tabs. A blank normal tab is reused; every other tab stays open. */
+    fun newTabFor(currentUrl: String?, currentIsIncognito: Boolean): NewTabAction =
+        if (!currentIsIncognito && currentUrl != null && currentUrl.isBlank()) NewTabAction.ReuseBlank else NewTabAction.Add
+
     enum class LeaveDownloads { FINISH, START_BROWSER }
 
     /**

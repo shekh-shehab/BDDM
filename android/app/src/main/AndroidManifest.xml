@@ -24,6 +24,25 @@
         android:hardwareAccelerated="true"
         android:theme="@style/Theme.BDDM">
 
+        <!-- Items 119 / 149: the home-screen icon. No screen: each tap starts a fresh instance in its own
+             task, which opens the browser on a new tab (or the confirm popup for a handed-over link). -->
+        <activity
+            android:name=".LaunchActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.BDDM.Handoff"
+            android:taskAffinity="com.shekh.bddm.launch"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="standard"
+            android:documentLaunchMode="never">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -31,7 +50,7 @@
             android:parentActivityName=".browser.BrowserActivity"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden">
-            <!-- Item 119: the home icon opens BrowserActivity. This screen is
+            <!-- Items 119 / 149: the home icon (LaunchActivity) opens the browser. This screen is
                  the downloads list, still started from the browser menu,
                  notifications, and leftover explicit component launches. -->
         </activity>
@@ -49,11 +68,6 @@
                  main task it shares an affinity with) to the front. Pages the
                  user explicitly opens in BDDM still arrive via APP_BROWSER /
                  WEB_SEARCH, or are forwarded from ShareActivity. -->
-            <!-- Item 119: tapping the BDDM icon opens the in-app browser. -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.APP_BROWSER" />

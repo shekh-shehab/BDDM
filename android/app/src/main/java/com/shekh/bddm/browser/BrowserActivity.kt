@@ -20,7 +20,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -70,6 +76,8 @@ class BrowserActivity : ComponentActivity() {
     var customView: View? = null
     var customCallback: WebChromeClient.CustomViewCallback? = null
     @Volatile var trustedLoad = false
+    /** Item 149: bumped on every launcher tap so the screen can focus the address bar. */
+    var newTabTick by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (isExternalManagerHandoff(intent)) setTheme(com.shekh.bddm.R.style.Theme_BDDM_Handoff)
@@ -80,7 +88,8 @@ class BrowserActivity : ComponentActivity() {
             android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
         )
         store = BrowserStore(this, BDDMApp.instance.prefs)
-        store.autoCloseOldTabs()
+        store.closeExpiredTabs().forEach { id -> TabThumbs.delete(this, id) }  // item 147
+        store.clearExpiredHistory()                                            // item 148
         val startUrl = intent?.getStringExtra("query")
             ?: intent?.getStringExtra(android.app.SearchManager.QUERY)
             ?: intent?.dataString
@@ -89,7 +98,25 @@ class BrowserActivity : ComponentActivity() {
             val cur = store.tabs.getOrNull(store.currentIndex())
             if (cur == null || cur.url.isNotBlank()) store.addTab(url = url) else { cur.url = url; store.saveTabs() }
         }
+        if (savedInstanceState == null) consumeNewTabRequest()
         setContent { BrowserRoot(this) }
+    }
+
+    /** Item 149: a launcher tap opens a new tab (a blank one is reused) and asks the screen to focus the address bar. */
+    private fun consumeNewTabRequest() {
+        if (intent?.getBooleanExtra(LaunchPolicy.EXTRA_NEW_TAB, false) != true) return
+        intent.removeExtra(LaunchPolicy.EXTRA_NEW_TAB)
+        val cur = store.tabs.getOrNull(store.currentIndex())
+        when (LaunchPolicy.newTabFor(cur?.url, cur?.incognito == true)) {
+            LaunchPolicy.NewTabAction.ReuseBlank -> cur?.let { store.touch(it) }
+            LaunchPolicy.NewTabAction.Add -> store.addTab()
+        }
+        newTabTick++
+    }
+
+    override fun onStop() {
+        if (::store.isInitialized) store.touchCurrent()   // item 147: leaving the browser counts as using the tab
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -101,6 +128,7 @@ class BrowserActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (redirectHandoffIfNeeded(intent, fromCreate = false)) return
+        consumeNewTabRequest()
         val url = intent.dataString ?: intent.getStringExtra("query")
         if (!url.isNullOrBlank()) {
             store.addTab(url = if (url.startsWith("http")) url else BDDMApp.instance.prefs.searchEngine + android.net.Uri.encode(url))
@@ -210,6 +238,9 @@ fun BrowserRoot(act: BrowserActivity) {
     var showMenu by remember { mutableStateOf(false) }
     var showBookmarks by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var bookmarkTick by remember { mutableStateOf(0) }
+    val addressFocus = remember { FocusRequester() }
     var blocked by remember { mutableStateOf(0) }
     var adOn by remember { mutableStateOf(prefs.adblockOnFor(AdBlocker.hostOf(tab.url) ?: "")) }
     val pending by PendingQueue.items.collectAsState()
@@ -251,6 +282,7 @@ fun BrowserRoot(act: BrowserActivity) {
         address = url
         field = TextFieldValue(url)
         userTyped = false
+        editing = false
         suggestions = emptyList()
         focusManager.clearFocus()
         keyboard?.hide()
@@ -265,7 +297,7 @@ fun BrowserRoot(act: BrowserActivity) {
         val i = store.tabs.indexOfFirst { it.id == id }
         if (i < 0) return
         idx = i
-        store.setCurrent(i)
+        store.activate(i)
         address = store.tabs[i].url
     }
 
@@ -293,6 +325,64 @@ fun BrowserRoot(act: BrowserActivity) {
                 t.openerId, t.openedAsPopup, t.hasRealContent, t.userNavigated, t.url, t.mainFrameBecameDownload,
             )) return
         closeTabAndReturnToOpener(id)
+    }
+
+    /** Item 147 / 148: close tabs unused for the chosen time (never the active one) and drop old history. */
+    fun cleanUpOld() {
+        val gone = store.closeExpiredTabs()
+        if (gone.isNotEmpty()) {
+            gone.forEach { destroyTabView(it) }
+            idx = store.currentIndex()
+            tabTick++
+        }
+        store.clearExpiredHistory()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            withContext(Dispatchers.Main) { cleanUpOld() }
+        }
+    }
+
+    /** Item 146: the download-catcher icon in the address bar. */
+    fun onCatcherTap() {
+        if (probing) return
+        MediaHooks.rescan(act.webView)
+        if (detected.isNotEmpty()) {
+            showDetected = true
+        } else {
+            probing = true
+            scope.launch {
+                val found = findVideosOnPage(tab.url, tab.title)
+                probing = false
+                if (!found) snack = if (!tab.url.startsWith("http")) "Open a page with a video first."
+                    else "No video found yet. Press play on the video, then tap again."
+            }
+        }
+    }
+
+    /** Item 145: Search button focuses the address bar for typing. */
+    fun focusAddress() { editing = true }
+    // Item 149: a launcher tap shows the new tab and opens the address bar with the keyboard.
+    LaunchedEffect(act.newTabTick) {
+        if (act.newTabTick > 0) {
+            showTabs = false; showMenu = false; showDetected = false
+            showBookmarks = false; showHistory = false; showShieldMenu = false
+            idx = store.currentIndex()
+            address = store.tabs.getOrNull(idx)?.url ?: ""
+            field = TextFieldValue(address)
+            tabTick++
+            editing = true
+        }
+    }
+    LaunchedEffect(editing, act.newTabTick) {
+        if (editing) {
+            androidx.compose.runtime.withFrameNanos { }
+            try { addressFocus.requestFocus() } catch (_: Exception) { }
+            keyboard?.show()
+            delay(250)
+            if (editing) keyboard?.show()
+        }
     }
 
     fun openInNewTab(url: String, asPopup: Boolean = false, fromTabId: String = tab.id) {
@@ -409,129 +499,102 @@ fun BrowserRoot(act: BrowserActivity) {
         }
     }
 
+    val bookmarked = remember(tab.url, bookmarkTick) { store.isBookmarked(tab.url) }
+    val tabCount = tabTick.let { store.tabs.size }
+
     BDDMTheme(prefs.theme) {
         Box(Modifier.fillMaxSize()) {
         Scaffold(snackbarHost = { SnackbarHost(snackHost) }) { pad ->
             Column(Modifier.fillMaxSize().padding(pad).background(MaterialTheme.colorScheme.background)) {
-                // Address bar + shield + tab count (item 101: no "N blocked" bar)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { act.webView?.goBack() }) { Icon(Icons.Default.ArrowBack, "Back") }
-                    OutlinedTextField(
-                        value = field,
-                        onValueChange = {
-                            if (it.text != field.text) userTyped = true
-                            field = it
-                            address = it.text
-                        },
-                        modifier = Modifier.weight(1f).height(52.dp).onFocusChanged { st ->
-                            val was = addrFocused
-                            addrFocused = st.isFocused
-                            if (!st.isFocused && was) {
-                                // Left the bar without pressing Go: show the real address again.
-                                userTyped = false
-                                address = tab.url
-                                field = TextFieldValue(tab.url)
+                // Items 144 / 146: only a rounded address bar on top. The domain shows until the user taps to edit.
+                val showFull = editing || addrFocused
+                val domain = AddressDisplay.domain(address)
+                val badge = remember(detected) { CatcherBadge.count(detected) }
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(50.dp),
+                ) {
+                    Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            if (!showFull && AddressDisplay.isSecure(address)) Icons.Default.Lock else Icons.Default.Search,
+                            null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                            if (showFull) {
+                                BasicTextField(
+                                    value = field,
+                                    onValueChange = {
+                                        if (it.text != field.text) userTyped = true
+                                        field = it
+                                        address = it.text
+                                    },
+                                    modifier = Modifier.fillMaxWidth().focusRequester(addressFocus).onFocusChanged { st ->
+                                        val was = addrFocused
+                                        addrFocused = st.isFocused
+                                        if (!st.isFocused && was) {
+                                            // Left the bar without pressing Go: show the real address again.
+                                            editing = false
+                                            userTyped = false
+                                            address = tab.url
+                                            field = TextFieldValue(tab.url)
+                                        }
+                                        if (st.isFocused && !was) {
+                                            userTyped = false
+                                            // Item 105: tapping the bar selects the whole URL (Chrome-style).
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    histSnap = store.history()
+                                                    markSnap = store.bookmarks()
+                                                }
+                                            }
+                                            scope.launch {
+                                                for (d in longArrayOf(30, 120, 300)) {
+                                                    delay(d)
+                                                    if (addrFocused && !userTyped) field = field.copy(selection = TextRange(0, field.text.length))
+                                                }
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                    keyboardActions = KeyboardActions(onGo = { load(field.text) }),
+                                    decorationBox = { inner ->
+                                        if (field.text.isEmpty()) Text("Search or type address", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        inner()
+                                    },
+                                )
+                            } else {
+                                Text(
+                                    domain.ifBlank { "Search or type address" },
+                                    fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    color = if (domain.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.fillMaxSize().clickable { editing = true }.wrapContentHeight(Alignment.CenterVertically),
+                                )
                             }
-                            if (st.isFocused && !was) {
-                                userTyped = false
-                                // Item 105: tapping the bar selects the whole URL (Chrome-style).
-                                // The tap itself places the cursor after focus arrives, so select again shortly after.
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        histSnap = store.history()
-                                        markSnap = store.bookmarks()
-                                    }
-                                }
-                                scope.launch {
-                                    for (d in longArrayOf(30, 120, 300)) {
-                                        delay(d)
-                                        if (addrFocused && !userTyped) field = field.copy(selection = TextRange(0, field.text.length))
-                                    }
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
-                        shape = RoundedCornerShape(24.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { load(field.text) }),
-                    )
-                    Box {
-                        IconButton(onClick = { showShieldMenu = true }) {
-                            Icon(Icons.Default.VerifiedUser, "Ad blocker", tint = if (adOn) SuccessDark else MutedDark)
                         }
-                        DropdownMenu(showShieldMenu, { showShieldMenu = false }) {
-                            val host = AdBlocker.hostOf(tab.url)
-                            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(min = 240.dp)) {
-                                Text(if (blocked > 0) "$blocked blocked on this page" else "No requests blocked", fontWeight = FontWeight.Medium)
-                                if (host != null) {
-                                    Text(host, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Block ads on this site", modifier = Modifier.weight(1f), fontSize = 14.sp)
-                                        Switch(checked = adOn, onCheckedChange = {
-                                            adOn = it
-                                            prefs.setAdblockFor(host, it)
-                                            act.webView?.reload()
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    IconButton(onClick = {
-                        captureCurrent(act, tab.id)
-                        incognitoSpace = tab.incognito
-                        showTabs = true
-                    }) {
+                        // Item 146: BDDM's own download catcher, with the number of items found on this page.
                         Box(
-                            Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
-                                .border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(6.dp)),
+                            Modifier.size(38.dp).clip(CircleShape)
+                                .background(if (badge > 0) TextAccentDark.copy(alpha = 0.22f) else Color.Transparent)
+                                .clickable { onCatcherTap() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("${tabs.size}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    IconButton(onClick = { showMenu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
-                    DropdownMenu(showMenu, { showMenu = false }) {
-                        // Item 119: the downloads list lives here, not behind the app icon.
-                        DropdownMenuItem(
-                            text = { Text(LaunchPolicy.MENU_DOWNLOADS) },
-                            leadingIcon = { Icon(Icons.Default.Download, null) },
-                            onClick = { showMenu = false; openDownloads(act) },
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text("New tab") }, onClick = {
-                            showMenu = false; store.addTab(); idx = store.currentIndex(); address = ""; tabTick++
-                        })
-                        DropdownMenuItem(text = { Text("New incognito tab") }, onClick = {
-                            showMenu = false; store.addTab(incognito = true); idx = store.currentIndex(); address = ""; tabTick++
-                        })
-                        DropdownMenuItem(text = { Text("Tabs") }, onClick = {
-                            showMenu = false; captureCurrent(act, tab.id); incognitoSpace = tab.incognito; showTabs = true
-                        })
-                        DropdownMenuItem(text = { Text("Bookmarks") }, onClick = { showMenu = false; showBookmarks = true })
-                        DropdownMenuItem(text = { Text("History") }, onClick = { showMenu = false; showHistory = true })
-                        DropdownMenuItem(text = { Text("Bookmark this page") }, onClick = {
-                            showMenu = false; store.addBookmark(tab.title, tab.url)
-                        })
-                        DropdownMenuItem(text = { Text("Download all videos on this page") }, onClick = {
-                            showMenu = false
-                            if (!tab.url.startsWith("http")) { snack = "Open a page first."; return@DropdownMenuItem }
-                            snack = "Looking for videos on this page…"
-                            scope.launch {
-                                val n = findAllOnPage(tab.url, tab.title)
-                                snack = if (n > 0) "Found $n video(s)." else "No video list found on this page."
+                            if (probing) {
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Download, "Find downloads on this page",
+                                    tint = if (badge > 0) TextAccentDark else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        })
-                        DropdownMenuItem(text = { Text("Save as PDF") }, onClick = {
-                            showMenu = false
-                            saveAsPdf(act, tab.title.ifBlank { "page" })
-                        })
-                        DropdownMenuItem(text = { Text("Share") }, onClick = {
-                            showMenu = false
-                            val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tab.url) }
-                            ctx.startActivity(Intent.createChooser(send, "Share"))
-                        })
+                            if (badge > 0 && !probing) {
+                                Text(CatcherBadge.text(badge), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                                    modifier = Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp)
+                                        .clip(CircleShape).background(TextAccentDark).padding(horizontal = 5.dp))
+                            }
+                        }
                     }
                 }
                 Box(Modifier.weight(1f)) {
@@ -558,35 +621,96 @@ fun BrowserRoot(act: BrowserActivity) {
                             onPick = { s -> load(s.url ?: s.text) },
                         )
                     }
-                    FloatingActionButton(
-                        onClick = {
-                            if (probing) return@FloatingActionButton
-                            MediaHooks.rescan(act.webView)
-                            if (detected.isNotEmpty()) {
-                                showDetected = true
-                            } else {
-                                probing = true
-                                scope.launch {
-                                    val found = findVideosOnPage(tab.url, tab.title)
-                                    probing = false
-                                    if (!found) snack = if (!tab.url.startsWith("http")) "Open a page with a video first."
-                                        else "No video found yet. Press play on the video, then tap again."
+                }
+                // Item 145: bottom bar - Home, Bookmarks, Search, Tabs, Menu.
+                Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BarButton(Modifier.weight(1f), onClick = { load(AddressDisplay.homeUrl(prefs.searchEngine)) }) {
+                            Icon(Icons.Default.Home, "Home")
+                        }
+                        // Tap: bookmark list. Long-press: add or remove this page.
+                        BarButton(Modifier.weight(1f), onClick = { showBookmarks = true }, onLongClick = {
+                            if (!tab.url.startsWith("http")) { snack = "Open a page first." }
+                            else {
+                                val on = store.toggleBookmark(tab.title, tab.url)
+                                bookmarkTick++
+                                snack = if (on) "Bookmark added." else "Bookmark removed."
+                            }
+                        }) {
+                            Icon(if (bookmarked) Icons.Default.Star else Icons.Default.StarBorder, "Bookmarks",
+                                tint = if (bookmarked) TextAccentDark else LocalContentColor.current)
+                        }
+                        BarButton(Modifier.weight(1f), onClick = { focusAddress() }) { Icon(Icons.Default.Search, "Search") }
+                        BarButton(Modifier.weight(1f), onClick = {
+                            captureCurrent(act, tab.id)
+                            incognitoSpace = tab.incognito
+                            showTabs = true
+                        }) {
+                            Box(
+                                Modifier.size(26.dp).clip(RoundedCornerShape(7.dp))
+                                    .border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(7.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) { Text("$tabCount", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        }
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            IconButton(onClick = { showMenu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
+                            DropdownMenu(showMenu, { showMenu = false }) {
+                                Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    IconButton(onClick = { showMenu = false; act.webView?.goBack() }) { Icon(Icons.Default.ArrowBack, "Back") }
+                                    IconButton(onClick = { showMenu = false; act.webView?.goForward() }) { Icon(Icons.Default.ArrowForward, "Forward") }
+                                    IconButton(onClick = { showMenu = false; act.webView?.reload() }) { Icon(Icons.Default.Refresh, "Reload") }
                                 }
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp, 16.dp),
-                        containerColor = TextAccentDark,
-                    ) {
-                        Box {
-                            if (probing) {
-                                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Color.White)
-                            } else {
-                                Icon(Icons.Default.Download, "Download")
-                            }
-                            if (detected.isNotEmpty() && !probing) {
-                                Text("${detected.size}", fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp)
-                                        .clip(CircleShape).background(Color.White).padding(horizontal = 5.dp))
+                                HorizontalDivider()
+                                // Item 119: the downloads list lives here, not behind the app icon.
+                                DropdownMenuItem(
+                                    text = { Text(LaunchPolicy.MENU_DOWNLOADS) },
+                                    leadingIcon = { Icon(Icons.Default.Download, null) },
+                                    onClick = { showMenu = false; openDownloads(act) },
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(text = { Text("New tab") }, onClick = {
+                                    showMenu = false; store.addTab(); idx = store.currentIndex(); address = ""; tabTick++
+                                })
+                                DropdownMenuItem(text = { Text("New incognito tab") }, onClick = {
+                                    showMenu = false; store.addTab(incognito = true); idx = store.currentIndex(); address = ""; tabTick++
+                                })
+                                DropdownMenuItem(text = { Text("Bookmarks") }, onClick = { showMenu = false; showBookmarks = true })
+                                DropdownMenuItem(text = { Text("History") }, onClick = { showMenu = false; showHistory = true })
+                                DropdownMenuItem(
+                                    text = { Text(if (bookmarked) "Remove bookmark" else "Bookmark this page") },
+                                    onClick = {
+                                        showMenu = false
+                                        if (!tab.url.startsWith("http")) { snack = "Open a page first." }
+                                        else {
+                                            val on = store.toggleBookmark(tab.title, tab.url)
+                                            bookmarkTick++
+                                            snack = if (on) "Bookmark added." else "Bookmark removed."
+                                        }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (blocked > 0) "Ad blocker ($blocked blocked)" else "Ad blocker") },
+                                    leadingIcon = { Icon(Icons.Default.VerifiedUser, null, tint = if (adOn) SuccessDark else MutedDark) },
+                                    onClick = { showMenu = false; showShieldMenu = true },
+                                )
+                                DropdownMenuItem(text = { Text("Download all videos on this page") }, onClick = {
+                                    showMenu = false
+                                    if (!tab.url.startsWith("http")) { snack = "Open a page first."; return@DropdownMenuItem }
+                                    snack = "Looking for videos on this page…"
+                                    scope.launch {
+                                        val n = findAllOnPage(tab.url, tab.title)
+                                        snack = if (n > 0) "Found $n video(s)." else "No video list found on this page."
+                                    }
+                                })
+                                DropdownMenuItem(text = { Text("Save as PDF") }, onClick = {
+                                    showMenu = false
+                                    saveAsPdf(act, tab.title.ifBlank { "page" })
+                                })
+                                DropdownMenuItem(text = { Text("Share") }, onClick = {
+                                    showMenu = false
+                                    val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tab.url) }
+                                    ctx.startActivity(Intent.createChooser(send, "Share"))
+                                })
                             }
                         }
                     }
@@ -666,7 +790,7 @@ fun BrowserRoot(act: BrowserActivity) {
                 onSelect = { tSel ->
                     val i = tabs.indexOfFirst { it.id == tSel.id }
                     if (i >= 0) {
-                        idx = i; store.setCurrent(i); address = tSel.url; tabTick++
+                        idx = i; store.activate(i); address = tSel.url; tabTick++
                     }
                     showTabs = false
                 },
@@ -675,6 +799,7 @@ fun BrowserRoot(act: BrowserActivity) {
                     store.closeTab(tSel.id)
                     idx = store.currentIndex()
                     address = store.tabs.getOrNull(idx)?.url ?: ""
+                    tabTick++
                 },
                 onNewTab = { incog ->
                     store.addTab(incognito = incog)
@@ -703,8 +828,32 @@ fun BrowserRoot(act: BrowserActivity) {
                 onMessage = { snack = it },
             )
         }
+        if (showShieldMenu) {
+            val host = AdBlocker.hostOf(tab.url)
+            AlertDialog(
+                onDismissRequest = { showShieldMenu = false },
+                title = { Text("Ad blocker") },
+                text = {
+                    Column {
+                        Text(if (blocked > 0) "$blocked blocked on this page" else "No requests blocked", fontWeight = FontWeight.Medium)
+                        if (host != null) {
+                            Text(host, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Block ads on this site", modifier = Modifier.weight(1f), fontSize = 14.sp)
+                                Switch(checked = adOn, onCheckedChange = {
+                                    adOn = it
+                                    prefs.setAdblockFor(host, it)
+                                    act.webView?.reload()
+                                })
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showShieldMenu = false }) { Text("Close") } },
+            )
+        }
         if (showBookmarks) {
-            val marks = store.bookmarks()
+            val marks = remember(bookmarkTick) { store.bookmarks() }
             AlertDialog(
                 onDismissRequest = { showBookmarks = false },
                 title = { Text("Bookmarks") },
@@ -718,7 +867,7 @@ fun BrowserRoot(act: BrowserActivity) {
                                 supportingContent = { Text(b.url, maxLines = 1, fontSize = 12.sp) },
                                 modifier = Modifier.clickable { load(b.url); showBookmarks = false },
                                 trailingContent = {
-                                    IconButton(onClick = { store.removeBookmark(b.id); showBookmarks = false; showBookmarks = true }) {
+                                    IconButton(onClick = { store.removeBookmark(b.id); bookmarkTick++ }) {
                                         Icon(Icons.Default.Delete, null)
                                     }
                                 },
@@ -727,6 +876,15 @@ fun BrowserRoot(act: BrowserActivity) {
                     }
                 },
                 confirmButton = { TextButton(onClick = { showBookmarks = false }) { Text("Close") } },
+                dismissButton = {
+                    if (tab.url.startsWith("http")) {
+                        TextButton(onClick = {
+                            val on = store.toggleBookmark(tab.title, tab.url)
+                            bookmarkTick++
+                            snack = if (on) "Bookmark added." else "Bookmark removed."
+                        }) { Text(if (bookmarked) "Remove this page" else "Add this page") }
+                    }
+                },
             )
         }
         if (showHistory) {
@@ -760,6 +918,15 @@ fun BrowserRoot(act: BrowserActivity) {
         }
         }
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BarButton(modifier: Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    Box(
+        modifier.fillMaxHeight().combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 @Composable

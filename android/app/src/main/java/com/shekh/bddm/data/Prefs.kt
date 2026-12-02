@@ -39,9 +39,15 @@ class Prefs(private val ctx: Context) {
         get() = sp.getBoolean("searchSuggestions", true)
         set(v) { sp.edit().putBoolean("searchSuggestions", v).apply() }
 
-    var autoCloseTabsDays: Int
-        get() = sp.getInt("autoCloseTabsDays", 7)
-        set(v) { sp.edit().putInt("autoCloseTabsDays", v).apply() }
+    /** Item 147: close tabs not used for this long (never the active tab). */
+    var tabAutoClose: AutoCleanAfter
+        get() = AutoCleanAfter.fromId(sp.getString("tabAutoClose", null))
+        set(v) { sp.edit().putString("tabAutoClose", v.id).apply() }
+
+    /** Item 148: browser history older than this is cleared automatically. */
+    var historyAutoClear: AutoCleanAfter
+        get() = AutoCleanAfter.fromId(sp.getString("historyAutoClear", null))
+        set(v) { sp.edit().putString("historyAutoClear", v.id).apply() }
 
     var searchEngine: String
         get() = sp.getString("searchEngine", "https://www.google.com/search?q=") ?: "https://www.google.com/search?q="
@@ -107,7 +113,6 @@ class Prefs(private val ctx: Context) {
             blockPopups = o.optBoolean("blockPopups", blockPopups)
             blockTrackers = o.optBoolean("blockTrackers", blockTrackers)
             filterListAutoUpdate = o.optBoolean("filterListAutoUpdate", filterListAutoUpdate)
-            autoCloseTabsDays = o.optInt("autoCloseTabsDays", autoCloseTabsDays)
             notifications = o.optBoolean("notifications", notifications)
             checkUpdates = o.optBoolean("checkUpdates", checkUpdates)
             val dir = o.optString("downloadDir", "")

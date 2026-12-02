@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import com.shekh.bddm.BDDMApp
 import com.shekh.bddm.data.EngineHolder
 import com.shekh.bddm.data.AdBlocker
+import com.shekh.bddm.data.AutoCleanAfter
 import com.shekh.bddm.data.OpenPolicy
 import com.shekh.bddm.data.YtDlp
 import org.json.JSONObject
@@ -35,7 +36,8 @@ fun SettingsScreen() {
     var popups by remember { mutableStateOf(prefs.blockPopups) }
     var trackers by remember { mutableStateOf(prefs.blockTrackers) }
     var autoLists by remember { mutableStateOf(prefs.filterListAutoUpdate) }
-    var closeDays by remember { mutableStateOf(prefs.autoCloseTabsDays.toString()) }
+    var tabClose by remember { mutableStateOf(prefs.tabAutoClose) }
+    var histClear by remember { mutableStateOf(prefs.historyAutoClear) }
     var notify by remember { mutableStateOf(prefs.notifications) }
     var autoUpd by remember { mutableStateOf(prefs.checkUpdates) }
     var folder by remember { mutableStateOf(prefs.downloadDirFile().absolutePath) }
@@ -155,12 +157,13 @@ fun SettingsScreen() {
                     sugg = it; prefs.searchSuggestions = it
                 }
                 Text("Video engine: " + YtDlp.statusText(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Close unused tabs after this many days (0 = never). Vivaldi-style tab strip keeps recent tabs.",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(value = closeDays, onValueChange = {
-                    closeDays = it.filter { ch -> ch.isDigit() }.take(3)
-                    closeDays.toIntOrNull()?.let { n -> prefs.autoCloseTabsDays = n; pushEngine("autoCloseTabsDays" to n) }
-                }, label = { Text("Auto-close tabs after N days") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                TimeChoice("Close unused tabs after", "Tabs you have not used for this long close by themselves. The tab you are on never closes.", tabClose) {
+                    tabClose = it; prefs.tabAutoClose = it
+                }
+                TimeChoice("Clear browsing history after", "History older than this is deleted automatically. Bookmarks and downloads are not touched.", histClear) {
+                    histClear = it; prefs.historyAutoClear = it
+                }
                 Toggle("Wi-Fi only", "Downloads pause on mobile data and continue on Wi-Fi.", wifiOnly) {
                     wifiOnly = it; prefs.wifiOnly = it; pushEngine("wifiOnly" to it); com.shekh.bddm.data.NetworkWatcher.apply()
                 }
@@ -240,5 +243,19 @@ private fun Toggle(title: String, subtitle: String?, on: Boolean, onChange: (Boo
             if (subtitle != null) Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = on, onCheckedChange = onChange)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TimeChoice(title: String, subtitle: String, value: AutoCleanAfter, onPick: (AutoCleanAfter) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(title, fontWeight = FontWeight.Medium)
+        Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+            AutoCleanAfter.values().forEach { o ->
+                FilterChip(selected = o == value, onClick = { onPick(o) }, label = { Text(o.label) })
+            }
+        }
     }
 }

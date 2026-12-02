@@ -36,6 +36,7 @@ class BrowserStore(ctx: Context, private val prefs: Prefs) {
     fun setCurrent(i: Int) { sp.edit().putInt("current", i).apply() }
 
     fun addTab(incognito: Boolean = false, url: String = "", openerId: String? = null, openedAsPopup: Boolean = false): TabState {
+        tabs.getOrNull(currentIndex())?.lastUsed = System.currentTimeMillis() // leaving it now (item 147)
         val t = TabState(
             incognito = incognito,
             url = url,
@@ -57,7 +58,22 @@ class BrowserStore(ctx: Context, private val prefs: Prefs) {
             ?: tabs.last().id
         val i = tabs.indexOfFirst { it.id == next }.coerceAtLeast(0)
         setCurrent(i)
+        tabs.getOrNull(i)?.lastUsed = System.currentTimeMillis()
         saveTabs()
+    }
+
+    /** The user switched tabs: the one left and the one shown both count as used now (item 147). */
+    fun activate(i: Int) {
+        val now = System.currentTimeMillis()
+        tabs.getOrNull(currentIndex())?.lastUsed = now
+        tabs.getOrNull(i)?.lastUsed = now
+        setCurrent(i)
+        saveTabs()
+    }
+
+    /** Stamp the tab being looked at (called when the browser leaves the screen). */
+    fun touchCurrent() {
+        tabs.getOrNull(currentIndex())?.let { touch(it) }
     }
 
     fun closeAll(incognitoOnly: Boolean? = null) {
@@ -83,18 +99,45 @@ class BrowserStore(ctx: Context, private val prefs: Prefs) {
         saveTabs()
     }
 
-    /** Item 96: close unused (non-incognito) tabs older than N days. */
-    fun autoCloseOldTabs() {
-        val days = prefs.autoCloseTabsDays
-        if (days <= 0) return
-        val cut = System.currentTimeMillis() - days * 24L * 60 * 60 * 1000
-        val kept = tabs.filter { it.incognito || it.lastUsed >= cut }.toMutableList()
-        if (kept.isEmpty()) kept.add(TabState())
-        if (kept.size != tabs.size) {
-            tabs = kept
-            setCurrent(tabs.lastIndex)
-            saveTabs()
-        }
+    /**
+     * Item 147: close tabs not used for the time chosen in Settings. The active tab is
+     * never closed. Returns the ids that were closed so the caller can free their views.
+     */
+    fun closeExpiredTabs(now: Long = System.currentTimeMillis()): List<String> {
+        val after = prefs.tabAutoClose
+        if (after == AutoCleanAfter.NEVER) return emptyList()
+        val activeId = tabs.getOrNull(currentIndex())?.id
+        val gone = TabAutoClose.expired(tabs.map { TabAutoClose.Candidate(it.id, it.lastUsed) }, activeId, now, after)
+        if (gone.isEmpty()) return emptyList()
+        tabs = tabs.filter { it.id !in gone }.toMutableList()
+        if (tabs.isEmpty()) addTab()
+        setCurrent(tabs.indexOfFirst { it.id == activeId }.coerceAtLeast(0))
+        saveTabs()
+        return gone
+    }
+
+    /** Item 148: drop history older than the time chosen in Settings. Bookmarks and downloads are untouched. */
+    fun clearExpiredHistory(now: Long = System.currentTimeMillis()): Int {
+        val after = prefs.historyAutoClear
+        if (after == AutoCleanAfter.NEVER) return 0
+        val all = history()
+        val kept = HistoryAutoClear.prune(all, now, after)
+        if (kept.size == all.size) return 0
+        writeArray("history", kept.map { o ->
+            JSONObject().put("id", o.id).put("title", o.title).put("url", o.url).put("at", o.at)
+        })
+        return all.size - kept.size
+    }
+
+    fun isBookmarked(url: String): Boolean = BookmarkList.contains(bookmarks(), url)
+
+    /** Adds or removes the page. Returns true when it is now bookmarked. */
+    fun toggleBookmark(title: String, url: String): Boolean {
+        val (list, on) = BookmarkList.toggle(bookmarks(), title, url, UUID.randomUUID().toString(), System.currentTimeMillis())
+        writeArray("bookmarks", list.map { o ->
+            JSONObject().put("id", o.id).put("title", o.title).put("url", o.url).put("added", o.added)
+        })
+        return on
     }
 
     fun bookmarks(): List<Bookmark> = readArray("bookmarks") { o ->
