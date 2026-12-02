@@ -287,7 +287,7 @@ class DownloadService : Service() {
                                 totalEstimated = if (shownTotal > 0) p?.estimated == true else it.totalEstimated,
                                 part = if (p != null && p.fragCount > 0) p.fragIndex else it.part,
                                 parts = if (p != null && p.fragCount > 0) p.fragCount else it.parts,
-                                message = if (line.contains("Merging") || line.contains("ExtractAudio")) "Finishing…" else "",
+                                message = if (line.contains("Merging") || line.contains("ExtractAudio") || line.startsWith("[BDDM]")) "Finishing…" else "",
                             )
                         }
                     }

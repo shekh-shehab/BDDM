@@ -382,20 +382,38 @@ object YtDlp {
             if (stdoutLines.size >= YtDlpErrors.DETAIL_LINES) stdoutLines.removeFirst()
             stdoutLines.addLast(line)
         }
-        try {
-        useLock.read {
-        YoutubeDL.getInstance().execute(req, processId) { progress, etaInSeconds, line ->
-            if (line != null) {
-                keepStdout(line)
-                val dest = Regex("Destination: (.+)").find(line)?.groupValues?.getOrNull(1)
-                if (dest != null) lastFile = File(dest.trim())
-                Regex("Merging formats into \"(.+)\"").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
-                Regex("\\[ExtractAudio\\] Destination: (.+)").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
-                Regex("\\[download\\] (.+) has already been downloaded").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
+        val target = File(dir, allocated)
+        // Bug 156: parts kept by an earlier failed merge may start with a fake picture; clean them
+        // first so a Retry merges them without downloading again. Parts of normal sites are not touched.
+        cleanDisguisedParts(target, onProgress)
+        fun runYtDlp() {
+            useLock.read {
+            YoutubeDL.getInstance().execute(req, processId) { progress, etaInSeconds, line ->
+                if (line != null) {
+                    keepStdout(line)
+                    val dest = Regex("Destination: (.+)").find(line)?.groupValues?.getOrNull(1)
+                    if (dest != null) lastFile = File(dest.trim())
+                    Regex("Merging formats into \"(.+)\"").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
+                    Regex("\\[ExtractAudio\\] Destination: (.+)").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
+                    Regex("\\[download\\] (.+) has already been downloaded").find(line)?.groupValues?.getOrNull(1)?.let { lastFile = File(it.trim()) }
+                }
+                onProgress(progress, etaInSeconds.toLong(), line ?: "")
             }
-            onProgress(progress, etaInSeconds.toLong(), line ?: "")
+            }
         }
-        }
+        try {
+            try {
+                runYtDlp()
+            } catch (first: Throwable) {
+                if (first is InterruptedException || first is YoutubeDL.CanceledException) throw first
+                // Bug 156: the merge failed because the downloaded parts begin with a fake picture.
+                // Remove it from the kept parts and run again: yt-dlp finds them "already downloaded" and
+                // only merges (no new download). Done once; any other failure is reported as before.
+                if (!cleanDisguisedParts(target, onProgress)) throw first
+                keepStdout("[BDDM] First run failed: " + YtDlpErrors.shortMessage(first.message.orEmpty()))
+                keepStdout("[BDDM] Removed the fake image headers from the downloaded parts; merging again")
+                runYtDlp()
+            }
         } catch (t: Throwable) {
             if (t is InterruptedException || t is YoutubeDL.CanceledException) throw t
             val stdout = stdoutLines.joinToString("\n")
@@ -411,6 +429,13 @@ object YtDlp {
             UniqueFileNames.release(dir, allocated)
             try { jar?.delete() } catch (_: Exception) {}
         }
+    }
+
+    /** Bug 156: removes fake pictures from the parts kept for [target]. True if any part was changed. */
+    private fun cleanDisguisedParts(target: File, onProgress: (Float, Long, String) -> Unit): Boolean {
+        val changed = try { HiddenMedia.cleanKeptParts(target) } catch (_: Throwable) { 0 }
+        if (changed > 0) onProgress(100f, 0, "[BDDM] Cleaning $changed downloaded part(s)")
+        return changed > 0
     }
 
     fun safeFileName(s: String): String =
