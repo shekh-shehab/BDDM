@@ -86,6 +86,8 @@ fun SettingsScreen() {
             }
         }
         Spacer(Modifier.height(10.dp))
+        PhoneLinkCard()
+        Spacer(Modifier.height(10.dp))
         Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("Folders", fontWeight = FontWeight.SemiBold)

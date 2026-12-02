@@ -18,6 +18,14 @@ class BDDMApp : Application() {
     lateinit var adBlocker: AdBlocker
         private set
 
+    /** Item 62: the pairing with the PC (secret kept encrypted with an Android Keystore key). */
+    val phonePairing: com.shekh.bddm.data.PhonePairing by lazy {
+        com.shekh.bddm.data.PhonePairing(
+            com.shekh.bddm.data.PrefsPairingKv(this),
+            com.shekh.bddm.data.KeystoreSecretCipher(),
+        )
+    }
+
     /** The installed app's real version (the Go engine's built-in constant is not rebuilt for every release). */
     val versionName: String by lazy {
         try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }

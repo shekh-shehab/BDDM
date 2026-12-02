@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -28,10 +29,12 @@ type server struct {
 	quit func()
 	port string
 	upd  *Updater
+	ph   *phonePairing
 }
 
 func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler {
 	s := &server{m: m, quit: quit, port: port, upd: upd}
+	s.ph = newPhonePairing(m.configDir, relayURLFromEnv(), pcDisplayName())
 	m.uiPort = port
 	mux := http.NewServeMux()
 
@@ -516,6 +519,30 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 		}
 		go applyPopupFit(body.Title, body.Width, body.Height)
 		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	// Item 62: pair this PC with the Android app by QR code. None of these
+	// ever returns the pairing secret as text; only the QR picture shows it.
+	mux.HandleFunc("GET /api/phone", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, s.ph.Status(r.Context()))
+	})
+	mux.HandleFunc("POST /api/phone/start", func(w http.ResponseWriter, r *http.Request) {
+		st, err := s.ph.Start(r.Context())
+		if err != nil {
+			reply(w, err)
+			return
+		}
+		writeJSON(w, 200, st)
+	})
+	mux.HandleFunc("POST /api/phone/qr", func(w http.ResponseWriter, r *http.Request) {
+		png, err := s.ph.QRPNG()
+		if err != nil {
+			reply(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]string{"png": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)})
+	})
+	mux.HandleFunc("POST /api/phone/unpair", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, s.ph.Unpair(r.Context()))
 	})
 	mux.HandleFunc("POST /api/pauseall", func(w http.ResponseWriter, r *http.Request) {
 		m.PauseAll()

@@ -192,3 +192,18 @@ the Worker before they reach storage.
   generous free limits. D1 would also work but is one shared database; the
   Durable Object gives each pair its own isolated store and per-channel rate
   limiting for free.
+
+## Item 62: pairing (as built)
+
+- **QR text** (final): `bddm-pair:1?k=<secret, 43 chars>&n=<PC name>&r=<relay URL>` (query is URL-encoded; the
+  phone accepts any key order). The phone only accepts an `https` relay.
+- **PC** (Settings, Phone link): *Pair a phone* makes a new secret and shows the QR. The secret is stored with
+  Windows DPAPI in `phone-pairing.json` in the BDDM data folder. While a QR is showing, the Settings page asks the
+  PC to look in the `pc` mailbox every ~2 s. *New QR code* / *Unpair* wipe the relay channel (`DELETE /v1/{channel}`)
+  and forget the secret. Once paired, the QR cannot be shown again.
+- **Phone** (Settings, Phone link): *Scan QR code* (camera) stores the secret encrypted with an Android Keystore
+  key (own prefs file `bddm_pairing`, excluded from backups). *Unpair* wipes the relay channel and the secret.
+- **Handshake** (two payload types, `v:1`, same envelope as links):
+  - `hello`: phone to `pc` box, `{"type":"hello","from":"<phone name>"}`. The PC acks it and marks itself paired.
+  - `hello-ack`: PC to `phone` box, `{"type":"hello-ack","from":"<PC name>"}`. The phone marks the pairing confirmed.
+  - While waiting for a `hello`, the PC leaves every other message (links, item 63) untouched in the mailbox.

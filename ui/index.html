@@ -206,6 +206,11 @@
   .toolbar { display: flex; gap: 10px; margin-bottom: 14px; }
   .toolbar input { flex: 1; }
 
+  .phone-qr { background: #fff; padding: 12px; border-radius: 16px; width: 216px; height: 216px; box-sizing: content-box; display: block; image-rendering: pixelated; border: 1px solid var(--border); }
+  .phone-steps { margin: 4px 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.7; }
+  .phone-ok { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  .phone-dot { width: 10px; height: 10px; border-radius: 50%; background: #22a35a; flex: none; }
+  .phone-dot.wait { background: #e0a100; }
   .settings-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; width: 100%; max-width: 1600px; box-sizing: border-box; }
   .field { margin-bottom: 16px; }
   .field label { display: block; font-weight: 600; margin-bottom: 6px; }
@@ -398,6 +403,13 @@
       </div>
       <div id="cats"></div>
       <button id="saveCats" class="primary" style="margin-top:8px">Save folders</button>
+    </div>
+    <div class="card settings-card" id="phoneCard" style="margin-top:16px">
+      <div class="field" style="margin-bottom:8px">
+        <label>Phone link</label>
+        <div class="hint">Pair BDDM on your Android phone with this PC. After pairing, links from your phone can be sent to this PC (coming soon). Everything is encrypted end to end, and the BDDM relay only holds scrambled bytes it cannot read.</div>
+      </div>
+      <div id="phoneBody"></div>
     </div>
     <div class="about-card" id="aboutCard">
       <div class="about-logo">
@@ -1185,6 +1197,7 @@ $("toolsInstall").onclick = async () => {
 // ---------- settings ----------
 async function loadSettings() {
   loadTools();
+  phoneShown = ""; loadPhone();
   const s = await api("/api/settings");
   $("setDir").value = s.downloadDir;
   $("setParts").value = s.parts;
@@ -1206,6 +1219,74 @@ async function loadSettings() {
   $("setCheckUpdates").checked = s.checkUpdates !== false;
   renderCats(s.categories || [], s.downloadDir);
   api("/api/ping").then((p) => { $("appVersion").textContent = "BDDM version " + (p.version || ""); }).catch(() => {});
+}
+
+
+// ---------- phone link (item 62) ----------
+let phoneTimer = null, phoneShown = "";
+function phoneClear() { clearTimeout(phoneTimer); phoneTimer = null; }
+function phoneBtn(text, cls, fn) {
+  const b = document.createElement("button");
+  b.textContent = text; if (cls) b.className = cls; b.onclick = fn; return b;
+}
+function phoneRow(...kids) {
+  const d = document.createElement("div"); d.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px";
+  d.append(...kids); return d;
+}
+async function loadPhone() {
+  phoneClear();
+  if (currentTab !== "settings") return;
+  let st;
+  try { st = await api("/api/phone"); } catch (e) { return; }
+  const box = $("phoneBody");
+  const key = st.state + "|" + (st.phoneName || "") + "|" + (st.error || "");
+  if (key !== phoneShown) { phoneShown = key; await renderPhone(box, st); }
+  if (st.state === "waiting") phoneTimer = setTimeout(loadPhone, 2500);
+}
+async function renderPhone(box, st) {
+  box.textContent = "";
+  if (st.state === "none") {
+    const p = document.createElement("div"); p.className = "hint"; p.textContent = "No phone is paired.";
+    box.append(p, phoneRow(phoneBtn("Pair a phone", "primary", async () => {
+      try { await api("/api/phone/start", {}); phoneShown = ""; loadPhone(); }
+      catch (e) { toast("Phone link", e.message, "bad"); }
+    })));
+  } else if (st.state === "waiting") {
+    const ol = document.createElement("ol"); ol.className = "phone-steps";
+    for (const t of ["Open BDDM on your phone.", "Go to Settings, then Phone link, then Scan QR code.", "Point the camera at this code."]) {
+      const li = document.createElement("li"); li.textContent = t; ol.append(li);
+    }
+    const img = document.createElement("img"); img.className = "phone-qr"; img.alt = "Pairing QR code";
+    try { const q = await api("/api/phone/qr", {}); img.src = q.png; } catch (e) { toast("Phone link", e.message, "bad"); }
+    const wait = document.createElement("div"); wait.className = "phone-ok"; wait.style.marginTop = "12px";
+    const dot = document.createElement("span"); dot.className = "phone-dot wait";
+    const wt = document.createElement("span"); wt.textContent = "Waiting for your phone...";
+    wait.append(dot, wt);
+    box.append(ol, img, wait);
+    if (st.error) { const e = document.createElement("div"); e.className = "hint"; e.textContent = st.error; box.append(e); }
+    const warn = document.createElement("div"); warn.className = "hint";
+    warn.textContent = "Anyone who scans this code can link to this PC, so keep it to yourself.";
+    box.append(warn, phoneRow(
+      phoneBtn("New QR code", "", async () => { try { await api("/api/phone/start", {}); phoneShown = ""; loadPhone(); } catch (e) { toast("Phone link", e.message, "bad"); } }),
+      phoneBtn("Cancel", "", async () => { try { await api("/api/phone/unpair", {}); phoneShown = ""; loadPhone(); } catch (e) { toast("Phone link", e.message, "bad"); } })));
+  } else {
+    const ok = document.createElement("div"); ok.className = "phone-ok";
+    const dot = document.createElement("span"); dot.className = "phone-dot";
+    const t = document.createElement("span"); t.textContent = "Paired with " + (st.phoneName || "your phone");
+    ok.append(dot, t);
+    const when = document.createElement("div"); when.className = "hint";
+    when.textContent = st.pairedAt ? "Paired on " + new Date(st.pairedAt).toLocaleString() + "." : "";
+    box.append(ok, when, phoneRow(
+      phoneBtn("Pair another phone", "", async () => {
+        if (!(await confirmBox("Pair another phone?", (st.phoneName || "This phone") + " will be unpaired and a new QR code will be shown.", "Show new QR code")).ok) return;
+        try { await api("/api/phone/start", {}); phoneShown = ""; loadPhone(); } catch (e) { toast("Phone link", e.message, "bad"); }
+      }),
+      phoneBtn("Unpair", "", async () => {
+        if (!(await confirmBox("Unpair this phone?", (st.phoneName || "The phone") + " will no longer be able to send links to this PC.", "Unpair")).ok) return;
+        try { await api("/api/phone/unpair", {}); phoneShown = ""; loadPhone(); toast("Phone unpaired", "This PC is no longer linked to a phone.", "ok"); }
+        catch (e) { toast("Phone link", e.message, "bad"); }
+      })));
+  }
 }
 
 // ---------- folders by file type ----------
