@@ -143,17 +143,17 @@ class MediaMetaTest {
     @Test
     fun variantPlaylistsWithoutAMasterStillGroupAsOneVideo() {
         val g = MediaGrouping.group(listOf(
-            dm("https://edge.test/id42/1080p/index.m3u8", MediaKind.HLS, title = "MegaPlay"),
-            dm("https://edge.test/id42/720p/index.m3u8", MediaKind.HLS, title = "MegaPlay"),
-            dm("https://edge.test/id42/480p/index.m3u8", MediaKind.HLS, title = "MegaPlay"),
-            dm("https://edge.test/id42/audio/eng.m3u8", MediaKind.HLS, title = "MegaPlay"),
-            dm("https://edge.test/id42/subs/en.m3u8", MediaKind.HLS, title = "MegaPlay"),
+            dm("https://edge.test/id42/1080p/index.m3u8", MediaKind.HLS, title = "Fool Night"),
+            dm("https://edge.test/id42/720p/index.m3u8", MediaKind.HLS, title = "Fool Night"),
+            dm("https://edge.test/id42/480p/index.m3u8", MediaKind.HLS, title = "Fool Night"),
+            dm("https://edge.test/id42/audio/eng.m3u8", MediaKind.HLS, title = "Fool Night"),
+            dm("https://edge.test/id42/subs/en.m3u8", MediaKind.HLS, title = "Fool Night"),
         ), hideSmall = true)
         assertEquals(1, g.size)
         assertEquals(listOf("1080p", "720p", "480p"), g[0].options.map { it.label })
         assertEquals(1080, g[0].best.height)
         assertTrue(g[0].options.none { it.label == "Audio" || it.item.url.contains("/audio/") || it.item.url.contains("/subs/") })
-        assertEquals("MegaPlay", g[0].title)
+        assertEquals("Fool Night", g[0].title)
     }
 
     @Test

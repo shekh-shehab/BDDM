@@ -1011,7 +1011,8 @@ private fun MediaPick.toPending(pageTitle: String = ""): PendingDownload {
     val captured = BrowserAuth.preferredStream(MediaDetector.all.value.values.flatten(), raw.url)
     val m = captured ?: raw
     // Item 133: "master.m3u8" is not a name; the page title is.
-    val title = BrowserAuth.readableTitle(group.title, BrowserAuth.readableTitle(raw.title, pageTitle, ""), m.url)
+    val page = raw.tabUrl.ifBlank { m.tabUrl }.ifBlank { raw.pageUrl }.ifBlank { m.pageUrl }
+    val title = BrowserAuth.readableTitle(group.title, BrowserAuth.readableTitle(raw.title, pageTitle, raw.url, page), m.url, page)
     val headers = BrowserAuth.headers(m.url, m.pageUrl.ifBlank { raw.pageUrl }, BrowserAuth.browserUserAgent())
     val referer = m.pageUrl.ifBlank { raw.pageUrl }
     return when {

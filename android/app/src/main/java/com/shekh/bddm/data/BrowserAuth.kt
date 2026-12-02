@@ -152,16 +152,94 @@ object BrowserAuth {
         return (ext in mediaExt || ext.isEmpty()) && (stem in genericStems || baseStem in genericStems)
     }
 
-    fun readableTitle(title: String, pageTitle: String, url: String = ""): String {
-        val page = pageTitle.trim()
+    private val playerBrandNames = setOf(
+        "megaplay", "megacloud", "vidstream", "vidcloud", "mycloud", "rapidcloud", "filemoon",
+        "streamtape", "mixdrop", "videojs", "jwplayer", "player", "video", "index", "embed",
+        "stream", "media", "watch", "file", "playlist", "manifest",
+    )
+
+    /**
+     * Item 155: a title that is only a player/iframe name, not the show or file —
+     * "File 185430 - MegaPlay", "MegaPlay", "Video", "index", a hash or a number.
+     */
+    fun isGenericPlayerTitle(s: String): Boolean {
+        val t = s.trim()
+        if (t.isEmpty()) return true
+        if (looksLikeCodeTitle(t) || isGenericStreamName(t)) return true
+        val folded = t.lowercase().replace(Regex("\\s+"), " ").trim()
+        val bare = folded.replace(Regex("[._\\-\\s]"), "")
+        if (folded in playerBrandNames || bare in playerBrandNames) return true
+        if (Regex("""^file\s*[-#:]?\s*\d+(\s*[-–—|:]\s*.+)?$""", RegexOption.IGNORE_CASE).matches(t)) return true
+        if (Regex("""^(video|player|stream|embed|watch|file|media|index)\s*[-#:]?\s*\d*$""", RegexOption.IGNORE_CASE).matches(t)) return true
+        if (Regex("""^.+\s*[-–—|:]\s*file\s*[-#:]?\s*\d+$""", RegexOption.IGNORE_CASE).matches(t)) return true
+        val stem = t.substringBefore('?').substringBefore('#').substringAfterLast('/').substringBeforeLast('.')
+        if (stem.matches(Regex("""\d+"""))) return true
+        if (stem.length >= 8 && stem.all { it.isLetterOrDigit() } && stem.any { it.isDigit() } &&
+            stem.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return true
+        return false
+    }
+
+    private val siteLabelSkip = setOf(
+        "www", "com", "net", "org", "io", "co", "uk", "tv", "app", "dev", "site", "info", "xyz",
+        "cc", "me", "us", "biz", "online", "watch", "vercel", "github", "netlify", "pages", "wix",
+    )
+    /** Host labels worth stripping from the end of a page title (" - Anikoto"). */
+    fun siteNamesFrom(pageUrl: String): List<String> {
+        val host = hostOf(pageUrl).removePrefix("www.")
+        if (host.isBlank()) return emptyList()
+        val parts = host.split('.')
+        val out = LinkedHashSet<String>()
+        out.add(host)
+        if (parts.size >= 2) out.add(parts.dropLast(1).joinToString("."))
+        parts.filter { it.length >= 3 && it !in siteLabelSkip }.forEach { out.add(it) }
+        return out.toList()
+    }
+
+    /**
+     * Item 155: drop watch-page fluff and the site's own name so a tab title like
+     * "Watch Free! Fool Night Episode 1 Online in HD - Anikoto" becomes "Fool Night - Episode 1".
+     * Already-clean titles are left alone.
+     */
+    fun cleanPageTitle(pageTitle: String, pageUrl: String = ""): String {
+        var t = pageTitle.trim().replace(Regex("\\s+"), " ")
+        if (t.isEmpty()) return t
+        val original = t
+        var i = 0
+        while (i++ < 8) {
+            val before = t
+            t = t.replace(Regex("^(watch\\s+free!?|watch\\s+online:?|streaming:?)\\s+", RegexOption.IGNORE_CASE), "")
+            t = t.replace(Regex(
+                "\\s*[-|–—•]?\\s*(online(\\s+in)?(\\s+hd)?|watch(\\s+online)?|free(\\s+online)?|for\\s+free)\\s*$",
+                RegexOption.IGNORE_CASE,
+            ), "")
+            for (name in siteNamesFrom(pageUrl)) {
+                t = t.replace(Regex("\\s*[-|–—•]\\s*" + Regex.escape(name) + "\\s*$", RegexOption.IGNORE_CASE), "")
+            }
+            t = t.trim(' ', '-', '|', '–', '—', '•', ':', '!', '.')
+            if (t == before) break
+        }
+        if (t.isEmpty()) return original
+        if (t != original) {
+            val ep = Regex("""^(.+\S)\s+(episode|ep\.?)\s*(\d+)\s*$""", RegexOption.IGNORE_CASE).matchEntire(t)
+            if (ep != null && !ep.groupValues[1].endsWith("-")) {
+                t = ep.groupValues[1].trim() + " - Episode " + ep.groupValues[3]
+            }
+        }
+        return t
+    }
+
+    fun readableTitle(title: String, pageTitle: String, url: String = "", pageUrl: String = ""): String {
         val t = title.trim()
-        fun good(x: String) = x.isNotBlank() && !looksLikeCodeTitle(x) && !isGenericStreamName(x)
-        if (good(t)) return t
+        val cleanedT = cleanPageTitle(t, pageUrl)
+        val page = cleanPageTitle(pageTitle, pageUrl)
+        fun good(x: String) = x.isNotBlank() && !isGenericPlayerTitle(x)
+        if (good(t)) return if (good(cleanedT)) cleanedT else t
         if (good(page)) return page
+        if (good(pageTitle)) return pageTitle.trim()
         val file = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
         val stem = file.substringBeforeLast('.')
-        if (stem.isNotBlank() && !looksLikeCodeTitle(stem) && !isGenericStreamName(file) && stem.lowercase() !in genericStems) return stem
-        return listOf(t, page).firstOrNull { it.isNotBlank() && !isGenericStreamName(it) } ?: "Video"
+        if (stem.isNotBlank() && !isGenericPlayerTitle(stem) && !isGenericStreamName(file) && stem.lowercase() !in genericStems) return stem
+        return listOf(cleanedT, page, t, pageTitle.trim()).firstOrNull { it.isNotBlank() && !isGenericPlayerTitle(it) } ?: "Video"
     }
 
     fun isPlaylistBody(text: String): Boolean {
@@ -200,9 +278,9 @@ object BrowserAuth {
 
     /** Hide embed/page fallbacks when a real stream was captured, and fix unreadable titles. */
     fun preferCapturedStreams(items: List<DetectedMedia>): List<DetectedMedia> {
-        val goodTitle = items.map { it.title }.filter { it.isNotBlank() && !looksLikeCodeTitle(it) }.maxByOrNull { it.length }.orEmpty()
+        val goodTitle = items.map { it.title }.filter { it.isNotBlank() && !isGenericPlayerTitle(it) }.maxByOrNull { it.length }.orEmpty()
         fun named(m: DetectedMedia): DetectedMedia {
-            val t = readableTitle(m.title, goodTitle, m.url)
+            val t = readableTitle(m.title, goodTitle, m.url, m.tabUrl.ifBlank { m.pageUrl })
             return if (t == m.title) m else m.copy(title = t)
         }
         val real = items.filter { it.kind == MediaKind.DIRECT || it.kind == MediaKind.AUDIO || it.kind == MediaKind.HLS || it.kind == MediaKind.DASH }

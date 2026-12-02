@@ -229,7 +229,8 @@ object MediaDetector {
             for (i in list.indices) {
                 val it = list[i]
                 val file = MediaClassifier.titleFor(it.url, "")
-                if (it.title == file && it.title != pageTitle && it.kind != MediaKind.PAGE) {
+                // Item 155: also replace a player-frame title ("File 185430 - MegaPlay") with the tab title.
+                if ((it.title == file || BrowserAuth.isGenericPlayerTitle(it.title)) && it.title != pageTitle && it.kind != MediaKind.PAGE) {
                     list[i] = it.copy(title = pageTitle); changed = true
                 }
             }

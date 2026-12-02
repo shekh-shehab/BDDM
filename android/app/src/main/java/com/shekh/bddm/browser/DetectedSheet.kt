@@ -201,7 +201,7 @@ private fun MediaCard(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 // Item 133: never show "master.m3u8" when the page has a real title.
-                Text(BrowserAuth.readableTitle(g.title, pageTitle, opt.item.url), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(BrowserAuth.readableTitle(g.title, pageTitle, opt.item.url, opt.item.tabUrl.ifBlank { opt.item.pageUrl }), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     QualityChip(opt.label, opt.height, g.kind)
