@@ -303,29 +303,34 @@ class DownloadService : Service() {
                 // Bug 152: Done only once the file is a complete video (raw MPEG-TS is remuxed to MP4 first).
                 VideoJobs.update(jobId) { if (it.status == "Cancelled") it else it.copy(message = "Finishing…", speed = 0.0, eta = 0) }
                 val file = VideoFinalizer.finish(downloaded, YtDlp::remuxToMp4)
+                // Bug 156: --keep-video leaves the pre-merge parts; remove them only after a real success.
+                YtDlpErrors.cleanupLeftovers(file)
                 if (VideoJobs.get(jobId)?.status == "Cancelled") return
                 VideoJobs.update(jobId, persistNow = true) {
                     it.copy(status = "Done", percent = 100f, speed = 0.0, eta = 0, file = file.absolutePath,
                         total = if (file.length() > 0) file.length() else it.total, totalEstimated = false,
-                        title = file.nameWithoutExtension.ifBlank { it.title }, message = "")
+                        title = file.nameWithoutExtension.ifBlank { it.title }, message = "", errorDetail = "")
                 }
                 scanFile(file.absolutePath)
                 if (BDDMApp.instance.prefs.notifications) notify(jobId.hashCode(), file.name, "Video download finished")
                 return
             } catch (t: Throwable) {
                 if (VideoJobs.get(jobId)?.status == "Cancelled") return
-                val raw = (t.message ?: "Download failed").lineSequence().lastOrNull { it.isNotBlank() }?.take(300) ?: "Download failed"
+                val full = t.message ?: "Download failed"
+                val raw = YtDlpErrors.shortMessage(full)
                 val blocked = isBlockedDownload(raw) || raw == BrowserAuth.staleStreamMessage()
                 // Bug 153: when every Referer was refused, say what is really going on instead of "expired".
                 val msg = if (blocked && allRefused) Referers.ONLY_OWN_PLAYER else if (isBlockedDownload(raw)) BrowserAuth.staleStreamMessage() else raw
+                // Bug 156: keep the last lines of yt-dlp/ffmpeg so Show details can display them.
+                val detail = YtDlpErrors.detail(full)
                 if (attempt < maxAttempts) {
                     // Bug 109: a transient first-attempt failure is retried automatically.
                     attempt++
-                    VideoJobs.update(jobId) { it.copy(message = "Retrying in a moment… ($msg)", speed = 0.0) }
+                    VideoJobs.update(jobId) { it.copy(message = "Retrying in a moment… ($msg)", errorDetail = detail, speed = 0.0) }
                     delay(2500L * attempt)
                     continue
                 }
-                VideoJobs.update(jobId, persistNow = true) { it.copy(status = "Error", message = msg, speed = 0.0) }
+                VideoJobs.update(jobId, persistNow = true) { it.copy(status = "Error", message = msg, errorDetail = detail, speed = 0.0) }
                 if (BDDMApp.instance.prefs.notifications) notify(jobId.hashCode(), "Video download failed", msg)
                 return
             }

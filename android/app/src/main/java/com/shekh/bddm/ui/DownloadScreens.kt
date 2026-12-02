@@ -19,6 +19,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -195,6 +200,8 @@ private fun LaterCard(item: PendingDownload, onStart: () -> Unit, onRemove: () -
 @Composable
 private fun VideoJobCard(v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit, onOpenFile: () -> Unit = {}) {
     val done = v.status == "Done" && v.file.isNotBlank()
+    var showDetails by remember { mutableStateOf(false) }
+    val failed = v.status == "Error" || v.status == "Cancelled"
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surface)
@@ -228,11 +235,32 @@ private fun VideoJobCard(v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit,
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (v.active) TextButton(onClick = onCancel) { Text("Cancel") }
             else {
-                if (v.status == "Error" || v.status == "Cancelled") TextButton(onClick = onRetry) { Text(VideoMeta.retryLabel(v)) }
+                // Bug 156: the card still shows the short last line; the full yt-dlp/ffmpeg error is behind Show details.
+                if (failed && v.errorDetail.isNotBlank()) TextButton(onClick = { showDetails = true }) { Text("Show details") }
+                if (failed) TextButton(onClick = onRetry) { Text(VideoMeta.retryLabel(v)) }
                 TextButton(onClick = onRemove) { Text("Remove") }
                 if (done) TextButton(onClick = onOpenFile) { Text("Open") }
             }
         }
+    }
+    if (showDetails) {
+        val clipboard = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { showDetails = false },
+            title = { Text("Error details") },
+            text = {
+                Text(
+                    v.errorDetail,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { clipboard.setText(AnnotatedString(v.errorDetail)) }) { Text("Copy") }
+            },
+            dismissButton = { TextButton(onClick = { showDetails = false }) { Text("Close") } },
+        )
     }
 }
 

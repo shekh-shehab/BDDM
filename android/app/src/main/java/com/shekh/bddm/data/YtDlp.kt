@@ -355,6 +355,9 @@ object YtDlp {
             req.addOption("--audio-format", "mp3")
         } else {
             req.addOption("--merge-output-format", "mp4")
+            // Bug 156: keep video/audio parts if the merge fails so Retry can finish without downloading again.
+            // Successful runs delete them in DownloadService via YtDlpErrors.cleanupLeftovers.
+            req.addOption("--keep-video")
             if (formatId == "best" || formatId.isBlank()) {
                 req.addOption("-f", "bv*+ba/b")
             } else if (formatId.startsWith("h:")) {

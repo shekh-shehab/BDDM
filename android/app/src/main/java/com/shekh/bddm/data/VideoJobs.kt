@@ -32,6 +32,7 @@ data class VideoJob(
     val part: Int = 0,               // item 135: HLS part being fetched
     val parts: Int = 0,              // item 135: number of HLS parts, 0 = not a stream
     val totalEstimated: Boolean = false, // item 132: total is yt-dlp's (stabilised) guess
+    val errorDetail: String = "",    // bug 156: last lines of the yt-dlp/ffmpeg error
 ) {
     val doneBytes: Long get() = if (total > 0) (total * percent / 100f).toLong() else 0
     val active get() = status == "Queued" || status == "Downloading"
@@ -97,7 +98,8 @@ object VideoJobs {
             a.put(JSONObject().put("id", j.id).put("url", j.url).put("title", j.title).put("status", j.status)
                 .put("message", j.message).put("file", j.file).put("referer", j.referer).put("format", j.format)
                 .put("started", j.started).put("percent", j.percent.toDouble())
-                .put("total", j.total).put("dir", j.dir).put("outputName", j.outputName))
+                .put("total", j.total).put("dir", j.dir).put("outputName", j.outputName)
+                .put("errorDetail", j.errorDetail))
         }
         return a.toString()
     }
@@ -112,6 +114,7 @@ object VideoJobs {
                 message = o.optString("message"), file = o.optString("file"), referer = o.optString("referer"),
                 format = o.optString("format", "best"), started = o.optLong("started"),
                 total = o.optLong("total", 0L), dir = o.optString("dir"), outputName = o.optString("outputName"),
+                errorDetail = o.optString("errorDetail"),
             ).takeIf { it.id.isNotBlank() }
         }
     } catch (_: Exception) { emptyList() }
@@ -124,7 +127,7 @@ object VideoJobs {
     fun requeue(id: String): Boolean {
         val j = get(id) ?: return false
         if (j.active) return false
-        update(id, persistNow = true) { it.copy(status = "Queued", message = "", speed = 0.0, eta = 0, attempt = 1) }
+        update(id, persistNow = true) { it.copy(status = "Queued", message = "", errorDetail = "", speed = 0.0, eta = 0, attempt = 1) }
         return true
     }
 }
