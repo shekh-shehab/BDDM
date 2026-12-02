@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /** A video download run by yt-dlp, shown in the Downloads list (the Go engine only knows plain files). */
 data class VideoJob(
@@ -44,8 +45,7 @@ object VideoJobs {
 
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("bddm_video_jobs", Context.MODE_PRIVATE)
-        // Anything that was running when the app died is no longer running.
-        _jobs.value = load().map { if (it.active) it.copy(status = "Error", message = "Interrupted") else it }
+        _jobs.value = restore(load()) { path -> File(path).let { if (it.isFile) it.length() else 0L } }
         persist()
     }
 
@@ -70,17 +70,40 @@ object VideoJobs {
     fun get(id: String): VideoJob? = _jobs.value.firstOrNull { it.id == id }
 
     private fun persist() {
-        val a = JSONArray()
-        _jobs.value.forEach { j ->
-            a.put(JSONObject().put("id", j.id).put("url", j.url).put("title", j.title).put("status", j.status)
-                .put("message", j.message).put("file", j.file).put("referer", j.referer).put("format", j.format)
-                .put("started", j.started).put("percent", j.percent.toDouble()))
-        }
-        sp?.edit()?.putString("jobs", a.toString())?.apply()
+        sp?.edit()?.putString("jobs", toJson(_jobs.value))?.apply()
     }
 
-    private fun load(): List<VideoJob> = try {
-        val a = JSONArray(sp?.getString("jobs", "[]") ?: "[]")
+    private fun load(): List<VideoJob> = fromJson(sp?.getString("jobs", "[]") ?: "[]")
+
+    const val INTERRUPTED = "Interrupted"
+
+    /**
+     * After the app restarts: anything that was running is no longer running and must never
+     * look finished (bug 152), so it becomes an "Interrupted" error with Resume. Done jobs
+     * saved before 1.7.6 had no size; it is read back from the file.
+     */
+    fun restore(saved: List<VideoJob>, fileSize: (String) -> Long): List<VideoJob> = saved.map {
+        when {
+            it.active -> it.copy(status = "Error", message = INTERRUPTED, speed = 0.0, eta = 0)
+            it.status == "Done" && it.total <= 0 && it.file.isNotBlank() -> it.copy(total = fileSize(it.file).coerceAtLeast(0))
+            else -> it
+        }
+    }
+
+    /** Bug 152: the size, folder and file name are saved too, so Done cards keep their size and Resume reuses the name. */
+    fun toJson(list: List<VideoJob>): String {
+        val a = JSONArray()
+        list.forEach { j ->
+            a.put(JSONObject().put("id", j.id).put("url", j.url).put("title", j.title).put("status", j.status)
+                .put("message", j.message).put("file", j.file).put("referer", j.referer).put("format", j.format)
+                .put("started", j.started).put("percent", j.percent.toDouble())
+                .put("total", j.total).put("dir", j.dir).put("outputName", j.outputName))
+        }
+        return a.toString()
+    }
+
+    fun fromJson(json: String): List<VideoJob> = try {
+        val a = JSONArray(json)
         (0 until a.length()).mapNotNull { i ->
             val o = a.optJSONObject(i) ?: return@mapNotNull null
             VideoJob(
@@ -88,7 +111,20 @@ object VideoJobs {
                 status = o.optString("status", "Error"), percent = o.optDouble("percent", 0.0).toFloat(),
                 message = o.optString("message"), file = o.optString("file"), referer = o.optString("referer"),
                 format = o.optString("format", "best"), started = o.optLong("started"),
+                total = o.optLong("total", 0L), dir = o.optString("dir"), outputName = o.optString("outputName"),
             ).takeIf { it.id.isNotBlank() }
         }
     } catch (_: Exception) { emptyList() }
+
+    /**
+     * Retry/Resume keeps the same job, folder and file name, so yt-dlp continues from its
+     * partial file instead of starting a new copy. Returns false if the job is gone or running.
+     */
+    @Synchronized
+    fun requeue(id: String): Boolean {
+        val j = get(id) ?: return false
+        if (j.active) return false
+        update(id, persistNow = true) { it.copy(status = "Queued", message = "", speed = 0.0, eta = 0, attempt = 1) }
+        return true
+    }
 }

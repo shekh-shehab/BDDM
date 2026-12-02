@@ -134,8 +134,13 @@ fun DownloadListScreen(
                                 androidx.core.content.ContextCompat.startForegroundService(ctx, i)
                             },
                             onRetry = {
-                                VideoJobs.remove(v.id)
-                                Downloads.startVideo(ctx, PendingDownload(v.url, v.title, kind = PendingDownload.Kind.Video, qualityId = v.format, referer = v.referer), later = false)
+                                // Bug 152: same job and file name, so the partial download continues.
+                                if (v.outputName.isNotBlank() && VideoJobs.requeue(v.id)) {
+                                    Downloads.kick(ctx, v.title)
+                                } else {
+                                    VideoJobs.remove(v.id)
+                                    Downloads.startVideo(ctx, PendingDownload(v.url, v.title, kind = PendingDownload.Kind.Video, qualityId = v.format, referer = v.referer), later = false)
+                                }
                             },
                             onRemove = { VideoJobs.remove(v.id) },
                             onOpenFile = { FileOpener.open(ctx, v.file) },
@@ -223,7 +228,7 @@ private fun VideoJobCard(v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit,
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (v.active) TextButton(onClick = onCancel) { Text("Cancel") }
             else {
-                if (v.status == "Error" || v.status == "Cancelled") TextButton(onClick = onRetry) { Text("Retry") }
+                if (v.status == "Error" || v.status == "Cancelled") TextButton(onClick = onRetry) { Text(VideoMeta.retryLabel(v)) }
                 TextButton(onClick = onRemove) { Text("Remove") }
                 if (done) TextButton(onClick = onOpenFile) { Text("Open") }
             }

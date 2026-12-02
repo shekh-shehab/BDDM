@@ -281,6 +281,30 @@ object YtDlp {
         return listOf(best) + unique.filter { !it.isAudio }.take(10) + mp3 + unique.filter { it.isAudio }.take(3)
     }
 
+    /**
+     * Bug 152: copies a raw MPEG-TS file into a real MP4 with the bundled ffmpeg (no re-encode),
+     * the same step yt-dlp's FixupM3u8 runs. Uses the binary and library path that
+     * youtubedl-android sets up for yt-dlp. Returns false on any failure.
+     */
+    fun remuxToMp4(src: File, dst: File): Boolean {
+        if (!await()) return false
+        val app = com.shekh.bddm.BDDMApp.instance
+        val bin = File(app.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        if (!bin.exists()) return false
+        val packages = File(File(app.noBackupFilesDir, "youtubedl-android"), "packages")
+        val libs = listOf("python", "ffmpeg", "aria2c").joinToString(":") { File(File(packages, it), "usr/lib").absolutePath }
+        return try {
+            useLock.read {
+                val pb = ProcessBuilder(listOf(bin.absolutePath) + VideoFinalizer.remuxArgs(src, dst)).redirectErrorStream(true)
+                pb.environment()["LD_LIBRARY_PATH"] = libs
+                pb.environment()["TMPDIR"] = app.cacheDir.absolutePath
+                val p = pb.start()
+                p.inputStream.bufferedReader().use { it.readText() }
+                if (!p.waitFor(30, TimeUnit.MINUTES)) { p.destroy(); false } else p.exitValue() == 0
+            }
+        } catch (_: Throwable) { false }
+    }
+
     fun cancel(processId: String) {
         try { YoutubeDL.getInstance().destroyProcessById(processId) } catch (_: Throwable) {}
     }

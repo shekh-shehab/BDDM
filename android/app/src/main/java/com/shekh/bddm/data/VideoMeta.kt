@@ -20,4 +20,8 @@ object VideoMeta {
         if (v.message.isNotBlank()) append(sep).append(v.message)
         if (v.status == "Done" && v.file.isNotBlank()) append(sep).append(v.file.substringAfterLast('/'))
     }
+
+    /** Bug 152: an interrupted download continues where it stopped. */
+    fun retryLabel(v: VideoJob): String =
+        if (v.message == VideoJobs.INTERRUPTED && v.outputName.isNotBlank()) "Resume" else "Retry"
 }

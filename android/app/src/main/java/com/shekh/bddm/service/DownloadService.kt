@@ -271,12 +271,18 @@ class DownloadService : Service() {
                         }
                     }
                 }
-                val file = try {
+                // Bug 152: a leftover file from an earlier attempt must not be taken as finished.
+                if (outputName.isNotBlank()) VideoFinalizer.prepareTarget(File(dir, File(outputName).name), YtDlp::remuxToMp4)
+                val downloaded = try {
                     YtDlp.download(useUrl, format, dir, processId = jobId, referer = referer, userAgent = ua, cookie = useCookie,
                         title = title, limitBps = limit, outputName = outputName, onProgress = ::progress)
                 } catch (first: Throwable) {
                     retryViaBrowser(first, jobId, useUrl, format, dir, referer, ua, useCookie, title, outputName, limit, ::progress)
                 }
+                // Bug 152: Done only once the file is a complete video (raw MPEG-TS is remuxed to MP4 first).
+                VideoJobs.update(jobId) { if (it.status == "Cancelled") it else it.copy(message = "Finishing…", speed = 0.0, eta = 0) }
+                val file = VideoFinalizer.finish(downloaded, YtDlp::remuxToMp4)
+                if (VideoJobs.get(jobId)?.status == "Cancelled") return
                 VideoJobs.update(jobId, persistNow = true) {
                     it.copy(status = "Done", percent = 100f, speed = 0.0, eta = 0, file = file.absolutePath,
                         total = if (file.length() > 0) file.length() else it.total, totalEstimated = false,
