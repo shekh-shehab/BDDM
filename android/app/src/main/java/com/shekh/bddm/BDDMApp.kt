@@ -44,6 +44,7 @@ class BDDMApp : Application() {
         super.onCreate()
         instance = this
         prefs = Prefs(this)
+        com.shekh.bddm.data.Referers.attach(getSharedPreferences("bddm_referers", MODE_PRIVATE))
         createNotificationChannel()
         val cfg = File(filesDir, "engine").apply { mkdirs() }
         val dl = prefs.downloadDirFile().apply { mkdirs() }

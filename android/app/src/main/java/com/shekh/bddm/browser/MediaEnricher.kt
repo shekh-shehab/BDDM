@@ -112,7 +112,23 @@ object MediaEnricher {
         } finally { c.disconnect() }
     }
 
-    private fun enrich(tabId: String, m: DetectedMedia) {
+    /**
+     * Bug 153: find the Referer the video server accepts (current one first, then the player's site, the
+     * player's address, the tab's page) and keep it on the detected item so every later request uses it.
+     */
+    private fun withWorkingReferer(tabId: String, m: DetectedMedia): DetectedMedia {
+        if (m.kind == MediaKind.PAGE || m.kind == MediaKind.EMBED) return m
+        val frame = m.frameUrl.ifBlank { Referers.frameFor(m.url) }
+        val tab = m.tabUrl.ifBlank { Referers.pageFor(m.url) }
+        if (Referers.candidates(m.pageUrl, frame, tab).size <= 1) return m
+        val r = try { Referers.resolveLive(m.url, m.pageUrl, frame, tab) } catch (_: Throwable) { return m }
+        if (r !is Referers.Result.Chosen) return m
+        MediaDetector.updateMeta(tabId, m.url) { it.copy(pageUrl = r.referer) }
+        return m.copy(pageUrl = r.referer)
+    }
+
+    private fun enrich(tabId: String, original: DetectedMedia) {
+        val m = withWorkingReferer(tabId, original)
         when (m.kind) {
             MediaKind.DIRECT, MediaKind.AUDIO -> {
                 val (size, type) = try { sizeAndType(m.url, m.pageUrl) } catch (_: Exception) { 0L to "" }

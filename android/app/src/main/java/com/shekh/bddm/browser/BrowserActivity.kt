@@ -1060,8 +1060,10 @@ internal fun recordRequest(tabId: String, request: WebResourceRequest, pageHost:
     if (!request.method.equals("GET", true)) return
     if (MediaClassifier.classify(u) == null) return
     if (ad.isAdUrl(u, pageHost)) return
-    val page = request.requestHeaders?.get("Referer")?.takeIf { it.startsWith("http") } ?: pageUrl
-    MediaDetector.offer(tabId, u, page, "", "network")
+    val sent = request.requestHeaders?.get("Referer")?.takeIf { it.startsWith("http") }
+    val page = sent ?: pageUrl
+    // Bug 153: the Referer the player really sent is remembered as the player frame.
+    MediaDetector.offer(tabId, u, page, "", "network", frameUrl = sent.orEmpty(), tabUrl = pageUrl)
 }
 
 private fun openDownloads(act: BrowserActivity) {

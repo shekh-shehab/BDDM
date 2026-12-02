@@ -226,6 +226,7 @@ class DownloadService : Service() {
         if (VideoJobs.get(jobId)?.status == "Cancelled") return
         val maxAttempts = 3
         var attempt = 1
+        var allRefused = false  // bug 153: every Referer we know was refused with 401/403
         while (true) {
             // Item 45: honour Wi-Fi only / offline.
             while (!NetworkWatcher.allowed()) {
@@ -247,6 +248,26 @@ class DownloadService : Service() {
                     if (!caught.isNullOrBlank()) {
                         useUrl = caught
                         useCookie = BrowserAuth.cookieHeader(useUrl, referer)
+                    }
+                }
+                // Bug 153: the video server may want the player site as Referer, not the page. Current one first;
+                // only a 401/403 moves on to the player's site, the player's address, the tab's page.
+                var useReferer = referer
+                if (YtDlp.looksLikeMedia(useUrl) && !YtDlp.isSitePage(useUrl)) {
+                    val frame = Referers.frameFor(useUrl)
+                    val tab = Referers.pageFor(useUrl).ifBlank { referer }
+                    if (Referers.candidates(referer, frame, tab).size > 1) {
+                        VideoJobs.update(jobId) { it.copy(message = "Checking the video link…") }
+                        when (val r = Referers.resolveLive(useUrl, referer, frame, tab)) {
+                            is Referers.Result.Chosen -> {
+                                useReferer = r.referer
+                                useCookie = BrowserAuth.cookieHeader(useUrl, useReferer)
+                                VideoJobs.update(jobId) { it.copy(referer = r.referer) }
+                                allRefused = false
+                            }
+                            is Referers.Result.AllRefused -> allRefused = true
+                            is Referers.Result.Keep -> allRefused = false
+                        }
                     }
                 }
                 val limit = try { JSONObject(EngineHolder.settings.value).optLong("httpDownloadLimit", 0) } catch (_: Exception) { 0L }
@@ -274,10 +295,10 @@ class DownloadService : Service() {
                 // Bug 152: a leftover file from an earlier attempt must not be taken as finished.
                 if (outputName.isNotBlank()) VideoFinalizer.prepareTarget(File(dir, File(outputName).name), YtDlp::remuxToMp4)
                 val downloaded = try {
-                    YtDlp.download(useUrl, format, dir, processId = jobId, referer = referer, userAgent = ua, cookie = useCookie,
+                    YtDlp.download(useUrl, format, dir, processId = jobId, referer = useReferer, userAgent = ua, cookie = useCookie,
                         title = title, limitBps = limit, outputName = outputName, onProgress = ::progress)
                 } catch (first: Throwable) {
-                    retryViaBrowser(first, jobId, useUrl, format, dir, referer, ua, useCookie, title, outputName, limit, ::progress)
+                    retryViaBrowser(first, jobId, useUrl, format, dir, useReferer, ua, useCookie, title, outputName, limit, ::progress)
                 }
                 // Bug 152: Done only once the file is a complete video (raw MPEG-TS is remuxed to MP4 first).
                 VideoJobs.update(jobId) { if (it.status == "Cancelled") it else it.copy(message = "Finishing…", speed = 0.0, eta = 0) }
@@ -294,7 +315,9 @@ class DownloadService : Service() {
             } catch (t: Throwable) {
                 if (VideoJobs.get(jobId)?.status == "Cancelled") return
                 val raw = (t.message ?: "Download failed").lineSequence().lastOrNull { it.isNotBlank() }?.take(300) ?: "Download failed"
-                val msg = if (isBlockedDownload(raw)) BrowserAuth.staleStreamMessage() else raw
+                val blocked = isBlockedDownload(raw) || raw == BrowserAuth.staleStreamMessage()
+                // Bug 153: when every Referer was refused, say what is really going on instead of "expired".
+                val msg = if (blocked && allRefused) Referers.ONLY_OWN_PLAYER else if (isBlockedDownload(raw)) BrowserAuth.staleStreamMessage() else raw
                 if (attempt < maxAttempts) {
                     // Bug 109: a transient first-attempt failure is retried automatically.
                     attempt++

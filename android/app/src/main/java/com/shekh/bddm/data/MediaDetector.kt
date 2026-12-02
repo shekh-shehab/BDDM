@@ -31,6 +31,10 @@ data class DetectedMedia(
     val probed: Boolean = false,
     /** audio / subtitles for an HLS rendition playlist; empty for a real video. */
     val rendition: String = "",
+    /** Bug 153: full address of the player frame that loaded this stream (or the Referer the browser sent), if known. */
+    val frameUrl: String = "",
+    /** Bug 153: the address of the browser tab; [pageUrl] is only this until a better Referer is seen. */
+    val tabUrl: String = "",
 ) {
     val host: String get() = MediaClassifier.hostOf(url) ?: ""
 }
@@ -161,12 +165,24 @@ object MediaDetector {
     fun forTab(tabId: String): List<DetectedMedia> = _all.value[tabId].orEmpty()
 
     /** Called from any thread. Returns true if a new entry was added. */
-    fun offer(tabId: String, url: String, pageUrl: String, pageTitle: String, via: String, mime: String? = null, forceKind: MediaKind? = null): Boolean {
+    fun offer(tabId: String, url: String, pageUrl: String, pageTitle: String, via: String, mime: String? = null, forceKind: MediaKind? = null,
+              frameUrl: String = "", tabUrl: String = ""): Boolean {
         val kind = forceKind ?: MediaClassifier.classify(url, mime) ?: return false
-        return add(tabId, DetectedMedia(url, kind, MediaClassifier.titleFor(url, pageTitle), pageUrl, via))
+        return add(tabId, DetectedMedia(url, kind, MediaClassifier.titleFor(url, pageTitle), pageUrl, via, frameUrl = frameUrl, tabUrl = tabUrl))
+    }
+
+    /**
+     * Bug 153: when the same stream is seen twice, a Referer the browser really sent beats the tab page
+     * that an in-page hint falls back to. The first Referer stays unless it was only the tab page.
+     */
+    internal fun betterPageUrl(old: DetectedMedia, item: DetectedMedia): String {
+        val oldIsOnlyTab = old.pageUrl.isBlank() || (old.tabUrl.isNotBlank() && old.pageUrl == old.tabUrl)
+        val newIsReal = item.pageUrl.isNotBlank() && item.tabUrl.isNotBlank() && item.pageUrl != item.tabUrl
+        return if (oldIsOnlyTab && newIsReal) item.pageUrl else old.pageUrl
     }
 
     fun add(tabId: String, item: DetectedMedia): Boolean {
+        if (item.frameUrl.isNotBlank() || item.tabUrl.isNotBlank()) Referers.noteStream(item.url, item.frameUrl, item.tabUrl)
         synchronized(lock) {
             val list = map.getOrPut(tabId) { ArrayList() }
             val k = MediaClassifier.key(item.url)
@@ -180,6 +196,9 @@ object MediaDetector {
                     height = if (old.height > 0) old.height else item.height,
                     durationSec = if (old.durationSec > 0) old.durationSec else item.durationSec,
                     thumb = old.thumb.ifBlank { item.thumb },
+                    pageUrl = betterPageUrl(old, item),
+                    frameUrl = old.frameUrl.ifBlank { item.frameUrl },
+                    tabUrl = old.tabUrl.ifBlank { item.tabUrl },
                 )
                 if (merged != old) { list[existing] = merged; publish() }
                 return false

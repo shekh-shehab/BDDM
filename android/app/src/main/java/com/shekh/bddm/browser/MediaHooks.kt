@@ -38,6 +38,8 @@ class DetectBridge(
         val top = o.optBoolean("top", true)
         val title = o.optString("title").ifBlank { pageTitle() }
         val page = pageUrl()
+        // Bug 153: a hint from a player frame (not the top page) remembers that frame's address.
+        val frameUrl = if (!top && frame.startsWith("http")) frame else ""
         when (type) {
             "mse" -> {
                 // Blob/MediaSource player: the real stream is not downloadable from here,
@@ -63,10 +65,11 @@ class DetectBridge(
                     width = o.optInt("w", 0), height = o.optInt("h", 0),
                     durationSec = o.optDouble("dur", 0.0).let { if (it.isNaN() || it.isInfinite()) 0.0 else it },
                     thumb = o.optString("poster").takeIf { it.startsWith("http") } ?: "",
+                    frameUrl = frameUrl, tabUrl = page,
                 ))
             }
             else -> {
-                if (url.startsWith("http") && !isAdUrl(url)) MediaDetector.offer(tabId, url, page, title, type)
+                if (url.startsWith("http") && !isAdUrl(url)) MediaDetector.offer(tabId, url, page, title, type, frameUrl = frameUrl, tabUrl = page)
             }
         }
     }
