@@ -29,7 +29,9 @@ data class VideoInfo(
     val thumb: String,
     val formats: List<VideoFormat>,
     val durationSec: Double = 0.0,
-    val heights: List<Pair<Int, Long>> = emptyList(),  // (height, approx size) of video formats
+    val heights: List<Pair<Int, Long>> = emptyList(),  // (height, approx size incl. audio) of video formats
+    val audioSize: Long = 0,                            // approx size of the best audio-only stream
+    val shortSides: Map<Int, Int> = emptyMap(),         // height -> shorter side (so a 576x1024 clip reads "576p")
 )
 
 object YtDlp {
@@ -148,26 +150,55 @@ object YtDlp {
         req.addOption("--no-playlist")
         req.addOption("--no-warnings")
         req.addOption("--skip-download")
+        req.addOption("--socket-timeout", "20")
         val out = useLock.read { YoutubeDL.getInstance().execute(req, null, null) }
-        val json = out.out ?: out.err ?: "{}"
+        return parseInfo(out.out ?: out.err ?: "{}", url)
+    }
+
+    /** Turns yt-dlp's `-J` output into [VideoInfo] (item 115: sizes include the audio track that gets merged in). */
+    fun parseInfo(json: String, url: String): VideoInfo {
         val start = json.indexOf('{')
         val obj = JSONObject(if (start >= 0) json.substring(start) else json)
         val title = obj.optString("title").ifBlank { url }
         val site = obj.optString("extractor_key").ifBlank { obj.optString("extractor") }
-        val dur = formatDuration(obj.optDouble("duration", 0.0))
+        val durSec = obj.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
+        val dur = formatDuration(durSec)
         val thumb = obj.optString("thumbnail")
         val fa = obj.optJSONArray("formats") ?: JSONArray()
         val formats = parseFormats(fa)
+        // Best audio-only stream, merged into every video-only format at download time.
+        var audioSize = 0L
+        for (i in 0 until fa.length()) {
+            val f = fa.optJSONObject(i) ?: continue
+            val v = f.optString("vcodec"); val a = f.optString("acodec")
+            if ((v == "none" || v.isBlank()) && a.isNotBlank() && a != "none") audioSize = maxOf(audioSize, formatSize(f, durSec))
+        }
         val heights = HashMap<Int, Long>()
+        val shorts = HashMap<Int, Int>()
         for (i in 0 until fa.length()) {
             val f = fa.optJSONObject(i) ?: continue
             val h = f.optInt("height", 0)
-            if (h <= 0 || f.optString("vcodec") == "none") continue
-            val sz = f.optLong("filesize", 0).let { if (it > 0) it else f.optLong("filesize_approx", 0) }
+            val v = f.optString("vcodec"); val a = f.optString("acodec")
+            if (h <= 0 || v == "none") continue
+            var sz = formatSize(f, durSec)
+            val videoOnly = a == "none" || a.isBlank()
+            if (sz > 0 && videoOnly) sz += audioSize
             heights[h] = maxOf(heights[h] ?: 0L, sz)
+            val w = f.optInt("width", 0)
+            if (w > 0) shorts[h] = minOf(w, h)
         }
-        return VideoInfo(url, title, site, dur, thumb, formats, obj.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it },
-            heights.entries.sortedByDescending { it.key }.map { it.key to it.value })
+        return VideoInfo(url, title, site, dur, thumb, formats, durSec,
+            heights.entries.sortedByDescending { it.key }.map { it.key to it.value }, audioSize, shorts)
+    }
+
+    /** filesize, else filesize_approx, else bitrate x duration. 0 when nothing is known. */
+    private fun formatSize(f: JSONObject, durationSec: Double): Long {
+        val exact = f.optLong("filesize", 0)
+        if (exact > 0) return exact
+        val approx = f.optLong("filesize_approx", 0)
+        if (approx > 0) return approx
+        val tbr = f.optDouble("tbr", 0.0)
+        return if (!tbr.isNaN() && tbr > 0 && durationSec > 0) (tbr * 1000.0 / 8.0 * durationSec).toLong() else 0L
     }
 
     /** Every video on a profile / playlist / channel page (flat, no download). Max 300. */

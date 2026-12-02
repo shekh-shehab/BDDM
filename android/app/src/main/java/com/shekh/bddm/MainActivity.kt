@@ -199,7 +199,9 @@ fun AppRoot() {
                             onOpen = { detail = it },
                             onAdd = { addInitial = query; showAdd = true },
                             onPaste = { url ->
-                                PendingQueue.add(PendingDownload(url = url, title = url))
+                                // Item 115: YouTube / TikTok / Instagram / Facebook links get the video details sheet.
+                                if (LinkPaste.isSupported(url)) { addInitial = url; showAdd = true }
+                                else PendingQueue.add(PendingDownload(url = url, title = url))
                             },
                         )
                     }
@@ -207,12 +209,16 @@ fun AppRoot() {
             }
         }
         if (showAdd && !sheetOpen) {
-            AddDownloadSheet(
+            AddLinkSheet(
                 initial = addInitial,
                 onDismiss = { showAdd = false },
-                onStart = { url, later ->
+                onStartFile = { url, later ->
                     showAdd = false
                     Downloads.startHttp(url, later)
+                },
+                onStartVideo = { item, later ->
+                    showAdd = false
+                    Downloads.startPending(ctx, item, later)
                 },
             )
         }

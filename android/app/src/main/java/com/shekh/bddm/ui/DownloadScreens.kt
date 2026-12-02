@@ -412,29 +412,6 @@ fun DetailScreen(job: Job, onBack: () -> Unit, onPause: () -> Unit, onResume: ()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddDownloadSheet(initial: String, onDismiss: () -> Unit, onStart: (url: String, later: Boolean) -> Unit) {
-    var url by remember { mutableStateOf(initial) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding()) {
-            Text("Add download", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Link") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Text("Paste an http or https file link. Videos from YouTube, TikTok, Instagram and other sites can also be added from the BDDM browser.",
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = { onStart(url, true) }) { Text("Download later") }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                Button(onClick = { onStart(url, false) }, enabled = url.startsWith("http")) { Text("Start download") }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 fun ConfirmQueueSheet(
     items: List<PendingDownload>,
     onChange: (List<PendingDownload>) -> Unit,
