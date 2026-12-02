@@ -107,9 +107,17 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="magnet" />
             </intent-filter>
-            <!-- Sole http(s) VIEW target, including handoffs that omit a MIME type. -->
+            <!-- Item 150: the default-browser entry (Settings > Default apps > Browser). Plain web links open in the
+                 BDDM browser in a new tab; files and media still go to the confirm popup (see HandoffPolicy).
+                 It is the sole http(s) VIEW target, including handoffs that omit a MIME type (item 138). -->
             <intent-filter android:priority="1">
                 <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <intent-filter android:priority="1">
                 <action android:name="android.intent.action.DOWNLOAD" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />

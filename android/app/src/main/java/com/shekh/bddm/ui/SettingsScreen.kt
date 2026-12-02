@@ -21,6 +21,8 @@ import com.shekh.bddm.BDDMApp
 import com.shekh.bddm.data.EngineHolder
 import com.shekh.bddm.data.AdBlocker
 import com.shekh.bddm.data.AutoCleanAfter
+import com.shekh.bddm.data.DefaultBrowser
+import com.shekh.bddm.data.DefaultBrowserPolicy
 import com.shekh.bddm.data.OpenPolicy
 import com.shekh.bddm.data.YtDlp
 import org.json.JSONObject
@@ -152,6 +154,35 @@ fun SettingsScreen() {
         Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("Browser", fontWeight = FontWeight.SemiBold)
+                // Item 150: make BDDM the phone's default browser.
+                var isDefaultBrowser by remember { mutableStateOf(DefaultBrowser.isDefault(ctx)) }
+                val roleLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+                ) { isDefaultBrowser = DefaultBrowser.isDefault(ctx) }
+                val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+                DisposableEffect(lifecycle) {
+                    val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                        if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) isDefaultBrowser = DefaultBrowser.isDefault(ctx)
+                    }
+                    lifecycle.addObserver(obs)
+                    onDispose { lifecycle.removeObserver(obs) }
+                }
+                Text("Default browser", fontWeight = FontWeight.Medium)
+                Text(DefaultBrowserPolicy.statusText(isDefaultBrowser), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(
+                    onClick = {
+                        when (DefaultBrowser.step(ctx)) {
+                            DefaultBrowserPolicy.Step.RequestRole -> {
+                                val i = DefaultBrowser.roleRequestIntent(ctx)
+                                if (i != null) {
+                                    try { roleLauncher.launch(i) } catch (_: Exception) { DefaultBrowser.openDefaultAppsSettings(ctx) }
+                                } else DefaultBrowser.openDefaultAppsSettings(ctx)
+                            }
+                            else -> DefaultBrowser.openDefaultAppsSettings(ctx)
+                        }
+                    },
+                    modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
+                ) { Text(DefaultBrowserPolicy.buttonText(isDefaultBrowser)) }
                 var sugg by remember { mutableStateOf(prefs.searchSuggestions) }
                 Toggle("Address bar suggestions", "Shows history, bookmarks and Google search suggestions while you type.", sugg) {
                     sugg = it; prefs.searchSuggestions = it

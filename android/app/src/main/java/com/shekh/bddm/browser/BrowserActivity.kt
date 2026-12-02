@@ -78,6 +78,8 @@ class BrowserActivity : ComponentActivity() {
     @Volatile var trustedLoad = false
     /** Item 149: bumped on every launcher tap so the screen can focus the address bar. */
     var newTabTick by mutableStateOf(0)
+    /** Item 150: bumped when a link from another app opened a tab, so the screen switches to it. */
+    var linkOpenedTick by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (isExternalManagerHandoff(intent)) setTheme(com.shekh.bddm.R.style.Theme_BDDM_Handoff)
@@ -132,6 +134,7 @@ class BrowserActivity : ComponentActivity() {
         val url = intent.dataString ?: intent.getStringExtra("query")
         if (!url.isNullOrBlank()) {
             store.addTab(url = if (url.startsWith("http")) url else BDDMApp.instance.prefs.searchEngine + android.net.Uri.encode(url))
+            linkOpenedTick++
         }
     }
 
@@ -373,6 +376,18 @@ fun BrowserRoot(act: BrowserActivity) {
             field = TextFieldValue(address)
             tabTick++
             editing = true
+        }
+    }
+    // Item 150: a link opened from another app became a new tab: show it.
+    LaunchedEffect(act.linkOpenedTick) {
+        if (act.linkOpenedTick > 0) {
+            showTabs = false; showMenu = false; showDetected = false
+            showBookmarks = false; showHistory = false; showShieldMenu = false
+            editing = false
+            idx = store.currentIndex()
+            address = store.tabs.getOrNull(idx)?.url ?: ""
+            field = TextFieldValue(address)
+            tabTick++
         }
     }
     LaunchedEffect(editing, act.newTabTick) {

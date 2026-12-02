@@ -448,10 +448,15 @@ class HandoffPolicyTest {
                 HandoffPolicy.ACTION_VIEW, url, mime = null, extraText = url,
             ),
         )
-        // ShareActivity is the implicit VIEW target: a bare page URL without
-        // download signals still means "open in the BDDM browser".
+        // Item 150: ShareActivity is also the default-browser target. A bare page URL (data only, no
+        // EXTRA_TEXT) still means "open in the BDDM browser", but a download manager's VIEW repeats the
+        // link in EXTRA_TEXT, so that stays a popup even without a file extension or filename extras.
         assertEquals(
             HandoffPolicy.Route.Browser,
+            HandoffPolicy.route(HandoffPolicy.ACTION_VIEW, url, mime = null),
+        )
+        assertEquals(
+            HandoffPolicy.Route.Popup,
             HandoffPolicy.route(HandoffPolicy.ACTION_VIEW, url, mime = null, extraText = url),
         )
     }

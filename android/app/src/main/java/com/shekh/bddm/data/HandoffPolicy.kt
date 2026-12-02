@@ -92,6 +92,11 @@ object HandoffPolicy {
             if (sch == "magnet" || resolved?.startsWith("magnet:", true) == true) return Route.None
             if (sch == "file" || sch == "content") return Route.Popup
             if (hasDownloadSignals(mime, resolved, extras)) return Route.Popup
+            // Item 150 / bug 138: Vivaldi / Kiwi's "External download manager" always repeats the link in
+            // EXTRA_TEXT (plus filename extras). A link opened from Messenger / WhatsApp as the default
+            // browser carries only the data URI. So VIEW + EXTRA_TEXT is a download handoff even when the
+            // URL has no extension, and a data-only http(s) VIEW is a page to open in the browser.
+            if (hasDownloaderMarkers(extraText, extras)) return Route.Popup
             return if (resolved.isNullOrBlank()) Route.None else Route.Browser
         }
         if (payload) return Route.Popup
@@ -127,6 +132,30 @@ object HandoffPolicy {
         if (!isMain) return false
         if (categories.any { it.equals("android.intent.category.APP_BROWSER", true) }) return false
         return !hasHandoffPayload(url, extraText, extras, scheme)
+    }
+
+    /** EXTRA_TEXT (or its string-extra copy) holding a link: only download managers' handoffs send this on a VIEW. */
+    fun hasDownloaderMarkers(extraText: String?, extras: Map<String, String> = emptyMap()): Boolean {
+        val text = extraText ?: extras["android.intent.extra.TEXT"]
+        return !text.isNullOrBlank() && !urlFrom(null, null, text, emptyMap()).isNullOrBlank()
+    }
+
+    /**
+     * Item 150: an ordinary link opened from another app because BDDM is the default browser:
+     * VIEW + http(s) data, no MIME that points at a file, no download signals, no download-manager markers.
+     */
+    fun isBrowserLinkOpen(
+        action: String?,
+        url: String?,
+        mime: String? = null,
+        extras: Map<String, String> = emptyMap(),
+        scheme: String? = null,
+        extraText: String? = null,
+    ): Boolean {
+        if (action != ACTION_VIEW) return false
+        val sch = (scheme ?: schemeOf(url)).orEmpty().lowercase()
+        if (sch != "http" && sch != "https") return false
+        return route(action, url, mime, extras = extras, scheme = scheme, extraText = extraText) == Route.Browser
     }
 
     fun hasDownloadSignals(mime: String?, url: String?, extras: Map<String, String> = emptyMap()): Boolean {
