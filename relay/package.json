@@ -1,0 +1,19 @@
+{
+  "name": "bddm-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BDDM phone-to-PC relay (Cloudflare Worker + Durable Object). Stores only end-to-end encrypted messages.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "sh ./test.sh",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  },
+  "allowScripts": {
+    "workerd@1.20261129.1": true,
+    "esbuild@0.28.2": true
+  }
+}
