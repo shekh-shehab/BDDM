@@ -63,6 +63,7 @@ class ShareActivity : ComponentActivity() {
                     onFolder = { folder = it },
                     onStart = { typed -> startDownload(typed) },
                     onCancel = { cancel() },
+                    onSendToPc = if (com.shekh.bddm.data.SendToPc.isPaired()) ({ sendToPc() }) else null,
                 )
             }
         }
@@ -154,6 +155,15 @@ class ShareActivity : ComponentActivity() {
             customName = custom,
         )
         Downloads.startPending(this, pending, later = false)
+        finish()
+    }
+
+    /** Item 64: send the link to the paired PC instead of downloading it here. */
+    private fun sendToPc() {
+        if (started) return
+        val item = parsed ?: run { finish(); return }
+        started = true
+        com.shekh.bddm.data.SendToPc.send(this, item.url, title = item.fileName, referer = item.referer, filename = item.fileName)
         finish()
     }
 

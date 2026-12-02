@@ -407,7 +407,7 @@
     <div class="card settings-card" id="phoneCard" style="margin-top:16px">
       <div class="field" style="margin-bottom:8px">
         <label>Phone link</label>
-        <div class="hint">Pair BDDM on your Android phone with this PC. After pairing, links from your phone can be sent to this PC (coming soon). Everything is encrypted end to end, and the BDDM relay only holds scrambled bytes it cannot read.</div>
+        <div class="hint">Pair BDDM on your Android phone with this PC. After pairing, links you send from your phone (Share, then Send to PC) download here. Everything is encrypted end to end, and the BDDM relay only holds scrambled bytes it cannot read.</div>
       </div>
       <div id="phoneBody"></div>
     </div>
@@ -1239,9 +1239,10 @@ async function loadPhone() {
   let st;
   try { st = await api("/api/phone"); } catch (e) { return; }
   const box = $("phoneBody");
-  const key = st.state + "|" + (st.phoneName || "") + "|" + (st.error || "");
+  const key = st.state + "|" + (st.phoneName || "") + "|" + (st.error || "") + "|" + (st.linksReceived || 0) + "|" + (st.lastCheck ? Math.floor((Date.now() - st.lastCheck) / 60000) : -1);
   if (key !== phoneShown) { phoneShown = key; await renderPhone(box, st); }
   if (st.state === "waiting") phoneTimer = setTimeout(loadPhone, 2500);
+  else if (st.state === "paired") phoneTimer = setTimeout(loadPhone, 10000);
 }
 async function renderPhone(box, st) {
   box.textContent = "";
@@ -1276,7 +1277,13 @@ async function renderPhone(box, st) {
     ok.append(dot, t);
     const when = document.createElement("div"); when.className = "hint";
     when.textContent = st.pairedAt ? "Paired on " + new Date(st.pairedAt).toLocaleString() + "." : "";
-    box.append(ok, when, phoneRow(
+    const links = document.createElement("div"); links.className = "hint";
+    const n = st.linksReceived || 0;
+    links.textContent = (st.error ? st.error + " " : "Links you send from the phone start downloading here while BDDM is open. ") +
+      (n ? n + (n === 1 ? " link" : " links") + " received, the last one on " + new Date(st.lastLinkAt).toLocaleString() + "." :
+        "No links received yet.") +
+      (st.lastCheck ? " Last checked " + new Date(st.lastCheck).toLocaleTimeString() + "." : "");
+    box.append(ok, when, links, phoneRow(
       phoneBtn("Pair another phone", "", async () => {
         if (!(await confirmBox("Pair another phone?", (st.phoneName || "This phone") + " will be unpaired and a new QR code will be shown.", "Show new QR code")).ok) return;
         try { await api("/api/phone/start", {}); phoneShown = ""; loadPhone(); } catch (e) { toast("Phone link", e.message, "bad"); }

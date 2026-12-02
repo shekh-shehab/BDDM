@@ -84,6 +84,24 @@
             </intent-filter>
         </activity>
 
+        <!-- Item 64: "Send to PC" in the share sheet. Disabled until the phone is paired (SendToPc.syncShareTarget). -->
+        <activity
+            android:name=".SendToPcActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:label="Send to PC"
+            android:icon="@mipmap/ic_launcher"
+            android:theme="@style/Theme.BDDM.Handoff"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.shekh.bddm.sendtopc">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".ShareActivity"
             android:exported="true"

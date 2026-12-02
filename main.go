@@ -142,6 +142,7 @@ func main() {
 		})
 	}
 	upd.quitFn = quit
+	phoneLinkLoop = true
 	srv.Handler = newServer(m, port, quit, upd)
 
 	// Interrupt also stops cleanly when BDDM is run from a terminal (go run).

@@ -1,6 +1,5 @@
 package com.shekh.bddm.ui
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -16,10 +15,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shekh.bddm.BDDMApp
 import com.shekh.bddm.data.PairResult
-import com.shekh.bddm.data.PairingHandshake
 import com.shekh.bddm.data.PairingQr
 import com.shekh.bddm.data.PairingState
-import com.shekh.bddm.data.PhoneName
+import com.shekh.bddm.data.OutLink
+import com.shekh.bddm.data.RelayStatus
+import com.shekh.bddm.data.SendState
+import com.shekh.bddm.data.SendToPc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -33,7 +34,12 @@ fun PhoneLinkCard() {
     val app = BDDMApp.instance
     val pairing = app.phonePairing
     val scope = rememberCoroutineScope()
-    val handshake = remember { PairingHandshake(pairing, PhoneName.of(Build.MANUFACTURER, Build.MODEL)) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val sender = app.phoneSender
+    val handshake = sender.handshake
+    var sent by remember { mutableStateOf(sender.outbox.list()) }
+    var pc by remember { mutableStateOf<RelayStatus.Side?>(null) }
+    var pcChecked by remember { mutableStateOf(false) }
     var state by remember { mutableStateOf<PairingState?>(if (pairing.isPaired()) pairing.state() else null) }
     var scanning by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -61,6 +67,20 @@ fun PhoneLinkCard() {
     LaunchedEffect(Unit) {
         if (state != null && state?.confirmed == false) waitForPc(1)
     }
+    // Item 64: PC presence and delivery receipts, refreshed while this card is on screen.
+    LaunchedEffect(state?.relay) {
+        while (state != null) {
+            withContext(Dispatchers.IO) {
+                sender.flush()
+                sender.checkReceipts()
+            }
+            pc = withContext(Dispatchers.IO) { sender.pcStatus() }
+            pcChecked = true
+            sent = sender.outbox.list()
+            state = pairing.state()
+            delay(20_000)
+        }
+    }
 
     fun onScanned(text: String) {
         scanning = false
@@ -73,10 +93,12 @@ fun PhoneLinkCard() {
             busy = true
             message = null
             if (pairing.isPaired()) withContext(Dispatchers.IO) { handshake.unpair() }
+            sender.outbox.clear()
             pairing.save(info)
+            SendToPc.syncShareTarget(ctx)
             state = pairing.state()
-            val sent = withContext(Dispatchers.IO) { handshake.sendHello() }
-            if (!sent) {
+            val helloOk = withContext(Dispatchers.IO) { handshake.sendHello() }
+            if (!helloOk) {
                 message = "Paired, but the PC could not be reached yet. Check your internet connection, then tap Check again."
                 busy = false
             } else {
@@ -97,6 +119,9 @@ fun PhoneLinkCard() {
                     scope.launch {
                         busy = true
                         val wiped = withContext(Dispatchers.IO) { handshake.unpair() }
+                        sender.outbox.clear()
+                        SendToPc.syncShareTarget(ctx)
+                        sent = emptyList()
                         state = null
                         message = if (wiped) "Unpaired." else "Unpaired on this phone. The PC could not be reached, so it may still show this phone until you unpair there too."
                         busy = false
@@ -131,14 +156,28 @@ fun PhoneLinkCard() {
                     (if (s.confirmed) "Confirmed by your PC. " else "") + "Paired on " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(s.pairedAt)) + ".",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (pcChecked) {
+                    val side = pc
+                    Text(
+                        when {
+                            side == null -> "Cannot check the PC right now."
+                            side.online -> "PC online: links start downloading right away."
+                            side.lastSeen != null -> "PC offline, last seen ${ago(side.lastSeen)}. Links wait up to 30 days."
+                            else -> "PC not seen yet. Links wait up to 30 days until BDDM opens on the PC."
+                        },
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                Text("To send a link: Share it and pick Send to PC, or use Send to PC when you add a download.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!s.confirmed) {
                         Button(onClick = {
                             scope.launch {
                                 busy = true; message = null
-                                val sent = withContext(Dispatchers.IO) { handshake.sendHello() }
-                                if (sent) waitForPc(5) else { message = "Cannot reach the BDDM relay. Check your internet connection."; busy = false }
+                                val helloOk = withContext(Dispatchers.IO) { handshake.sendHello() }
+                                if (helloOk) waitForPc(5) else { message = "Cannot reach the BDDM relay. Check your internet connection."; busy = false }
                             }
                         }, enabled = !busy) { Text("Check again") }
                     }
@@ -146,12 +185,51 @@ fun PhoneLinkCard() {
                     OutlinedButton(onClick = { askUnpair = true }, enabled = !busy) { Text("Unpair") }
                 }
             }
+            if (state != null && sent.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Text("Sent to PC", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                sent.take(6).forEach { l -> SentRow(l, onRetry = {
+                    sender.retry(l.id); sent = sender.outbox.list(); SendToPc.kick(ctx)
+                }) }
+            }
             if (busy) {
                 Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text("Talking to your PC...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
             message?.let { Text(it, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp)) }
+        }
+    }
+}
+
+private fun ago(t: Long): String {
+    val m = ((System.currentTimeMillis() - t) / 60_000).coerceAtLeast(0)
+    return when {
+        m < 1 -> "just now"
+        m < 60 -> "$m min ago"
+        m < 48 * 60 -> "${m / 60} h ago"
+        else -> "${m / 1440} days ago"
+    }
+}
+
+@Composable
+private fun SentRow(l: OutLink, onRetry: () -> Unit) {
+    val (label, color) = when (l.state) {
+        SendState.WAITING -> "Waiting for internet" to Color(0xFFE0A100)
+        SendState.SENT -> "Sent. PC will download it when it is online" to Color(0xFF2F6FED)
+        SendState.DELIVERED -> "Delivered to PC" to Color(0xFF22A35A)
+        SendState.FAILED -> (l.error.ifBlank { "Could not send" }) to MaterialTheme.colorScheme.error
+        SendState.EXPIRED -> "Expired: the PC did not pick it up in 30 days" to MaterialTheme.colorScheme.error
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(l.title.ifBlank { l.url }, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        }
+        if (l.state == SendState.FAILED || l.state == SendState.EXPIRED) {
+            TextButton(onClick = onRetry) { Text("Retry") }
         }
     }
 }

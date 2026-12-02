@@ -88,6 +88,8 @@ class PairingHandshake(
     private val clientFor: (relay: String, keys: RelayCrypto.Keys) -> RelayClient = { r, k -> RelayClient(r, k) },
     private val newId: () -> String = { RelayCrypto.b64(RelayCrypto.newSecret().copyOf(16)) },
     private val now: () -> Long = System::currentTimeMillis,
+    /** Item 64: ids of links the PC says it added ("delivered" receipts). */
+    private val onDelivered: (List<String>) -> Unit = {},
 ) {
     private fun client(): RelayClient? {
         val keys = pairing.keys() ?: return null
@@ -104,21 +106,37 @@ class PairingHandshake(
         return try { c.post(RelayCrypto.BOX_PC, json, id); true } catch (_: Exception) { false }
     }
 
-    /** Looks once in the phone's own mailbox for the PC's confirmation. */
-    fun checkAck(): PairResult {
-        if (pairing.state()?.confirmed == true) return PairResult.CONFIRMED
+    /**
+     * Looks once in the phone's own mailbox: the PC's pairing confirmation ("hello-ack") and, item 64, its
+     * "delivered" receipts for links. Everything read is acked (unreadable and unknown ones are dropped).
+     */
+    fun checkAck(): PairResult = checkInbox(skipWhenConfirmed = true)
+
+    fun checkInbox(skipWhenConfirmed: Boolean = false): PairResult {
+        if (skipWhenConfirmed && pairing.state()?.confirmed == true) return PairResult.CONFIRMED
         val c = client() ?: return PairResult.OFFLINE
         return try {
             val msgs = c.fetch(RelayCrypto.BOX_PHONE)
-            var result = PairResult.WAITING_FOR_PC
+            var result = if (pairing.state()?.confirmed == true) PairResult.CONFIRMED else PairResult.WAITING_FOR_PC
+            val delivered = ArrayList<String>()
             for (m in msgs) {
                 val p = m.plain ?: continue
                 val o = try { JSONObject(String(p)) } catch (_: Exception) { continue }
-                if (o.optString("type") == "hello-ack") {
-                    pairing.markConfirmed(o.optString("from"))
-                    result = PairResult.CONFIRMED
+                when (o.optString("type")) {
+                    "hello-ack" -> {
+                        pairing.markConfirmed(o.optString("from"))
+                        result = PairResult.CONFIRMED
+                    }
+                    "delivered" -> {
+                        val refs = o.optJSONArray("refs")
+                        if (refs != null) for (i in 0 until refs.length()) delivered += refs.optString(i)
+                        // A receipt also proves the PC knows this phone.
+                        if (pairing.state()?.confirmed == false) pairing.markConfirmed(o.optString("from"))
+                        result = PairResult.CONFIRMED
+                    }
                 }
             }
+            if (delivered.isNotEmpty()) onDelivered(delivered)
             c.ack(RelayCrypto.BOX_PHONE, msgs.map { it.id }) // unreadable and unknown ones are dropped too
             result
         } catch (_: Exception) {

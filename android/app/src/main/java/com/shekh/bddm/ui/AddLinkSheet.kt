@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.*
@@ -55,6 +56,8 @@ fun AddLinkSheet(
     onDismiss: () -> Unit,
     onStartFile: (url: String, later: Boolean) -> Unit,
     onStartVideo: (PendingDownload, later: Boolean) -> Unit,
+    /** Item 64: shown only while the phone is paired with a PC. */
+    onSendToPc: ((url: String) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -136,6 +139,19 @@ fun AddLinkSheet(
                 is LinkPaste.State.Ready -> VideoPreview(st, picked) { picked = it }
             }
             Spacer(Modifier.height(16.dp))
+            if (onSendToPc != null) {
+                OutlinedButton(
+                    onClick = { url?.let { onSendToPc(it) } },
+                    enabled = url != null && com.shekh.bddm.data.PhoneSender.cleanLink(url) != null,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Default.Computer, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Send to PC instead")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { if (isSocial) startVideo(true) else url?.let { onStartFile(it, true) } }, enabled = canStart) { Text("Download later") }
                 Spacer(Modifier.weight(1f))

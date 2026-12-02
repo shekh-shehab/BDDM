@@ -9,6 +9,11 @@ import java.net.URL
 /** A relay reply that was not 2xx. */
 class RelayHttpException(val status: Int, val code: String) : Exception("relay: HTTP $status $code")
 
+/** GET /v1/{channel}/status. */
+data class RelayStatus(val now: Long, val pc: Side, val phone: Side) {
+    data class Side(val lastSeen: Long?, val online: Boolean, val queued: Int)
+}
+
 /** One decrypted message from a mailbox. [plain] is null when it could not be opened (ack and drop it). */
 class RelayMessage(val id: String, val plain: ByteArray?)
 
@@ -62,6 +67,19 @@ class RelayClient(base: String, private val keys: RelayCrypto.Keys, private val 
         if (ids.isEmpty()) return
         val body = JSONObject().put("ids", JSONArray(ids)).toString().toByteArray()
         call("POST", "/$box/ack", body, mapOf("Content-Type" to "application/json"))
+    }
+
+    /** Item 64: both sides' presence. Null fields mean "never seen". */
+    fun status(): RelayStatus {
+        val o = JSONObject(String(call("GET", "/status")))
+        fun side(name: String): RelayStatus.Side {
+            val s = o.optJSONObject(name) ?: JSONObject()
+            return RelayStatus.Side(
+                lastSeen = if (s.isNull("lastSeen")) null else s.optLong("lastSeen"),
+                online = s.optBoolean("online"), queued = s.optInt("queued"),
+            )
+        }
+        return RelayStatus(o.optLong("now"), side("pc"), side("phone"))
     }
 
     /** Unpair: wipes the channel on the relay. */

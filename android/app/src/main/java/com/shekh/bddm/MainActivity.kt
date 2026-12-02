@@ -269,6 +269,10 @@ fun AppRoot() {
                     showAdd = false
                     Downloads.startPending(ctx, item, later)
                 },
+                onSendToPc = if (com.shekh.bddm.data.SendToPc.isPaired()) ({ url ->
+                    showAdd = false
+                    com.shekh.bddm.data.SendToPc.send(ctx, url)
+                }) else null,
             )
         }
         if (sheetOpen && pending.isNotEmpty()) {

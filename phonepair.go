@@ -7,7 +7,8 @@ package main
 // same secret, and sends one encrypted "hello" through the relay. When the PC
 // opens that hello it knows the right phone is paired, and answers with an
 // encrypted "hello-ack" so the phone can show that the PC confirmed too.
-// Receiving links (item 63) and sending links (item 64) are NOT here.
+// Item 63: Run keeps checking the PC's mailbox while BDDM is open and adds
+// the phone's links like pasted links (see server.addFromPhone).
 //
 // The secret is stored with Windows DPAPI (current user only) in
 // phone-pairing.json inside the BDDM data folder. It is never logged, never
@@ -40,9 +41,13 @@ const (
 	pairWaiting = "waiting" // QR is ready, no phone has confirmed yet
 	pairPaired  = "paired"
 
-	pairPollEvery = 2 * time.Second
-	typeHello     = "hello"
-	typeHelloAck  = "hello-ack"
+	pairPollEvery  = 2 * time.Second
+	phonePollEvery = 30 * time.Second // spec: every 30 s while BDDM is open
+	maxSeenIDs     = 500
+	typeHello      = "hello"
+	typeHelloAck   = "hello-ack"
+	typeLink       = "link"
+	typeDelivered  = "delivered"
 )
 
 // pairFile is what is saved on disk.
@@ -54,6 +59,10 @@ type pairFile struct {
 	PhoneName  string `json:"phoneName,omitempty"`
 	PairedAt   int64  `json:"pairedAt,omitempty"` // unix ms
 	AckPending bool   `json:"ackPending,omitempty"`
+	// Item 63: ids of links already added (a message delivered twice is added once).
+	Seen          []string `json:"seen,omitempty"`
+	LinksReceived int      `json:"linksReceived,omitempty"`
+	LastLinkAt    int64    `json:"lastLinkAt,omitempty"`
 }
 
 // pairStatus is what the settings page may see. It never holds the secret.
@@ -64,18 +73,27 @@ type pairStatus struct {
 	PairedAt  int64  `json:"pairedAt,omitempty"`
 	Relay     string `json:"relay"`
 	Error     string `json:"error,omitempty"`
+	// Item 63
+	LinksReceived int   `json:"linksReceived,omitempty"`
+	LastLinkAt    int64 `json:"lastLinkAt,omitempty"`
+	LastCheck     int64 `json:"lastCheck,omitempty"` // last good look in the mailbox (unix ms)
 }
 
 type phonePairing struct {
-	mu       sync.Mutex
-	path     string
-	relay    string
-	pcName   string
-	f        pairFile
-	lastPoll time.Time
-	lastErr  string
-	now      func() time.Time
-	newClnt  func(base string, k phonerelay.Keys) *phonerelay.Client
+	mu        sync.Mutex
+	path      string
+	relay     string
+	pcName    string
+	f         pairFile
+	lastPoll  time.Time
+	lastCheck time.Time
+	lastErr   string
+	gen       int        // bumped by Start/Unpair so a poll in flight cannot undo them
+	pollMu    sync.Mutex // one mailbox check at a time
+	wake      chan struct{}
+	handle    phoneLinkHandler
+	now       func() time.Time
+	newClnt   func(base string, k phonerelay.Keys) *phonerelay.Client
 }
 
 func newPhonePairing(configDir, relay, pcName string) *phonePairing {
@@ -85,6 +103,7 @@ func newPhonePairing(configDir, relay, pcName string) *phonePairing {
 		pcName:  cleanDeviceName(pcName, "This PC"),
 		now:     time.Now,
 		newClnt: phonerelay.NewClient,
+		wake:    make(chan struct{}, 1),
 	}
 	p.load()
 	return p
@@ -187,77 +206,238 @@ func (p *phonePairing) statusLocked() pairStatus {
 	}
 	if p.f.State == pairPaired {
 		st.PhoneName, st.PairedAt = p.f.PhoneName, p.f.PairedAt
+		st.LinksReceived, st.LastLinkAt = p.f.LinksReceived, p.f.LastLinkAt
+		if !p.lastCheck.IsZero() {
+			st.LastCheck = p.lastCheck.UnixMilli()
+		}
 	}
 	return st
 }
 
+// phoneLinkResult is what happened to one link from the phone.
+type phoneLinkResult struct {
+	Retry bool   // a passing problem: leave the message on the relay, try again later
+	Title string // notification shown on the PC ("" = none)
+	Body  string
+	Kind  string // "ok" or "bad"
+}
+
+// phoneLinkHandler adds one link from the phone the same way a pasted link is added.
+type phoneLinkHandler func(pl phonerelay.Payload, phoneName string) phoneLinkResult
+
 // Status returns the current state. While a QR is waiting for a phone it also
 // looks in the relay (at most every 2 s), so the page learns about a new phone
-// without any background work. After pairing it only retries a lost hello-ack.
+// at once. Once paired, Run (item 63) does the regular checks.
 func (p *phonePairing) Status(ctx context.Context) pairStatus {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if (p.f.State == pairWaiting || (p.f.State == pairPaired && p.f.AckPending)) &&
-		p.now().Sub(p.lastPoll) >= pairPollEvery {
+	due := (p.f.State == pairWaiting || (p.f.State == pairPaired && p.f.AckPending)) &&
+		p.now().Sub(p.lastPoll) >= pairPollEvery
+	if due {
 		p.lastPoll = p.now()
-		p.pollLocked(ctx)
 	}
+	p.mu.Unlock()
+	if due {
+		_, _ = p.pollOnce(ctx)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.statusLocked()
 }
 
-func (p *phonePairing) pollLocked(ctx context.Context) {
+func (p *phonePairing) seenLocked(id string) bool {
+	for _, s := range p.f.Seen {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *phonePairing) markSeenLocked(id string) {
+	p.f.Seen = append(p.f.Seen, id)
+	if len(p.f.Seen) > maxSeenIDs {
+		p.f.Seen = append([]string(nil), p.f.Seen[len(p.f.Seen)-maxSeenIDs:]...)
+	}
+}
+
+// wakeUp makes Run check the mailbox now (after pairing).
+func (p *phonePairing) wakeUp() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+}
+
+// pollOnce looks in the PC's mailbox once: a hello pairs (or re-confirms) the
+// phone, links are added like pasted links and only then acked, and the phone
+// gets a "delivered" receipt. The pairing lock is not held during network
+// calls or while a link is added. It reports whether more messages wait.
+func (p *phonePairing) pollOnce(ctx context.Context) (bool, error) {
+	p.pollMu.Lock()
+	defer p.pollMu.Unlock()
+
+	p.mu.Lock()
+	state, gen := p.f.State, p.gen
+	if state != pairWaiting && state != pairPaired {
+		p.mu.Unlock()
+		return false, nil
+	}
 	c, err := p.clientLocked()
 	if err != nil {
 		p.lastErr = "Could not read the saved pairing."
-		return
+		p.mu.Unlock()
+		return false, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	p.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if p.f.State == pairWaiting {
-		msgs, _, err := c.Fetch(ctx, phonerelay.BoxPC, 50)
-		if err != nil {
-			p.lastErr = "Cannot reach the BDDM relay. Check the internet connection."
-			return
-		}
-		p.lastErr = ""
-		var ack []string
-		for _, m := range msgs {
-			if m.Err != nil { // cannot be opened with our key: drop it, never retry
-				ack = append(ack, m.ID)
-				continue
-			}
-			pl, err := phonerelay.ParsePayload(m.Plaintext)
-			if err != nil || pl.V != 1 {
-				ack = append(ack, m.ID)
-				continue
-			}
-			if pl.Type != typeHello {
-				continue // links belong to item 63; leave them waiting
-			}
+	msgs, more, err := c.Fetch(ctx, phonerelay.BoxPC, 50)
+	p.mu.Lock()
+	if p.gen != gen { // unpaired or a new QR while we were asking
+		p.mu.Unlock()
+		return false, nil
+	}
+	if err != nil {
+		p.lastErr = "Cannot reach the BDDM relay. Check the internet connection."
+		p.mu.Unlock()
+		return false, err
+	}
+	p.lastErr, p.lastCheck = "", p.now()
+	p.mu.Unlock()
+
+	var ack, delivered []string
+	for _, m := range msgs {
+		if m.Err != nil { // cannot be opened with our key: drop it, never retry
+			log.Printf("phone link: dropped a message that could not be opened")
 			ack = append(ack, m.ID)
-			if p.f.State == pairWaiting {
-				p.f.State = pairPaired
-				p.f.PhoneName = cleanDeviceName(pl.From, "Android phone")
-				p.f.PairedAt = p.now().UnixMilli()
-				p.f.AckPending = true
+			continue
+		}
+		pl, err := phonerelay.ParsePayload(m.Plaintext)
+		if err != nil || pl.V != 1 {
+			ack = append(ack, m.ID)
+			continue
+		}
+		switch pl.Type {
+		case typeHello:
+			ack = append(ack, m.ID)
+			p.mu.Lock()
+			if p.gen == gen {
+				if p.f.State == pairWaiting {
+					p.f.State = pairPaired
+					p.f.PhoneName = cleanDeviceName(pl.From, "Android phone")
+					p.f.PairedAt = p.now().UnixMilli()
+					log.Printf("phone pairing: paired with a phone")
+					p.wakeUp()
+				} else if pl.From != "" {
+					p.f.PhoneName = cleanDeviceName(pl.From, p.f.PhoneName)
+				}
+				p.f.AckPending = true // the phone asks again with "Check again": answer again
 				if err := p.save(); err != nil {
 					log.Printf("phone pairing: could not save: %v", err)
 				}
-				log.Printf("phone pairing: paired with a phone")
 			}
-		}
-		if len(ack) > 0 {
-			if _, err := c.Ack(ctx, phonerelay.BoxPC, ack); err != nil {
-				log.Printf("phone pairing: ack failed: %v", err)
+			p.mu.Unlock()
+		case typeLink:
+			p.mu.Lock()
+			paired, dup, phone := p.f.State == pairPaired && p.gen == gen, p.seenLocked(pl.ID), p.f.PhoneName
+			handle := p.handle
+			p.mu.Unlock()
+			if !paired || handle == nil {
+				continue // not ours to handle yet: leave it on the relay
+			}
+			if dup || pl.ID == "" { // delivered twice (a lost ack): never add it twice
+				ack = append(ack, m.ID)
+				if pl.ID != "" {
+					delivered = append(delivered, pl.ID)
+				}
+				continue
+			}
+			res := handle(pl, cleanDeviceName(pl.From, phone))
+			if res.Retry {
+				continue
+			}
+			p.mu.Lock()
+			p.markSeenLocked(pl.ID)
+			p.f.LinksReceived++
+			p.f.LastLinkAt = p.now().UnixMilli()
+			if err := p.save(); err != nil {
+				log.Printf("phone link: could not save: %v", err)
+			}
+			p.mu.Unlock()
+			ack = append(ack, m.ID)
+			delivered = append(delivered, pl.ID)
+		default:
+			if state == pairPaired {
+				ack = append(ack, m.ID) // unknown types: ignored after acking (spec)
 			}
 		}
 	}
-	if p.f.State == pairPaired && p.f.AckPending {
+	if len(ack) > 0 {
+		if _, err := c.Ack(ctx, phonerelay.BoxPC, ack); err != nil {
+			log.Printf("phone link: ack failed (the messages come again and are skipped): %v", err)
+		}
+	}
+
+	p.mu.Lock()
+	needAck := p.gen == gen && p.f.State == pairPaired && p.f.AckPending
+	p.mu.Unlock()
+	if needAck {
 		pl := phonerelay.Payload{V: 1, ID: phonerelay.NewMsgID(), Type: typeHelloAck,
 			SentAt: p.now().UnixMilli(), From: p.pcName}
 		if _, err := c.PostPayload(ctx, phonerelay.BoxPhone, pl); err == nil {
-			p.f.AckPending = false
-			_ = p.save()
+			p.mu.Lock()
+			if p.gen == gen {
+				p.f.AckPending = false
+				_ = p.save()
+			}
+			p.mu.Unlock()
+		}
+	}
+	if len(delivered) > 0 {
+		pl := phonerelay.Payload{V: 1, ID: phonerelay.NewMsgID(), Type: typeDelivered,
+			SentAt: p.now().UnixMilli(), From: p.pcName, Refs: delivered}
+		if _, err := c.PostPayload(ctx, phonerelay.BoxPhone, pl); err != nil {
+			log.Printf("phone link: could not send the delivery receipt: %v", err)
+		}
+	}
+	return more, nil
+}
+
+// Run checks the mailbox while BDDM is open (item 63): right away, then every
+// 30 s, sooner when more messages wait, slower after errors (and as the relay
+// asks with Retry-After). With no pairing it costs nothing.
+func (p *phonePairing) Run(ctx context.Context) {
+	delay := time.Duration(0)
+	fails := 0
+	for {
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		case <-p.wake:
+			t.Stop()
+		}
+		more, err := p.pollOnce(ctx)
+		var ae *phonerelay.APIError
+		switch {
+		case err != nil && errors.As(err, &ae) && ae.Status == 429:
+			delay = ae.RetryAfter
+			if delay <= 0 {
+				delay = time.Minute
+			}
+		case err != nil:
+			fails++
+			delay = phonePollEvery << min(fails, 4) // 1, 2, 4, 8 min
+			if delay > 8*time.Minute {
+				delay = 8 * time.Minute
+			}
+		case more:
+			fails, delay = 0, time.Second
+		default:
+			fails, delay = 0, phonePollEvery
 		}
 	}
 }
@@ -268,6 +448,7 @@ func (p *phonePairing) Start(ctx context.Context) (pairStatus, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.revokeLocked(ctx)
+	p.gen++
 	secret, err := phonerelay.NewSecret()
 	if err != nil {
 		return p.statusLocked(), err
@@ -291,6 +472,7 @@ func (p *phonePairing) Unpair(ctx context.Context) pairStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.revokeLocked(ctx)
+	p.gen++
 	p.f = pairFile{State: pairNone}
 	p.lastErr = ""
 	_ = os.Remove(p.path)

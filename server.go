@@ -35,6 +35,10 @@ type server struct {
 func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler {
 	s := &server{m: m, quit: quit, port: port, upd: upd}
 	s.ph = newPhonePairing(m.configDir, relayURLFromEnv(), pcDisplayName())
+	s.ph.handle = s.addFromPhone
+	if phoneLinkLoop { // item 63: check the phone's mailbox while BDDM runs
+		go s.ph.Run(context.Background())
+	}
 	m.uiPort = port
 	mux := http.NewServeMux()
 

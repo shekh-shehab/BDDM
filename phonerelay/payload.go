@@ -21,6 +21,8 @@ type Payload struct {
 	Filename string `json:"filename,omitempty"`
 	Cookies  string `json:"cookies,omitempty"`
 	UA       string `json:"ua,omitempty"`
+	// Refs: for "delivered" (PC to phone), the ids of the links the PC added.
+	Refs []string `json:"refs,omitempty"`
 }
 
 // NewMsgID returns a random 22-char base64url id.

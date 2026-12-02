@@ -26,6 +26,15 @@ class BDDMApp : Application() {
         )
     }
 
+    /** Item 64: sends links to the paired PC (outbox + relay). */
+    val phoneSender: com.shekh.bddm.data.PhoneSender by lazy {
+        com.shekh.bddm.data.PhoneSender(
+            phonePairing,
+            com.shekh.bddm.data.PhoneOutbox(com.shekh.bddm.data.PrefsOutboxStore(this)),
+            com.shekh.bddm.data.PhoneName.of(Build.MANUFACTURER, Build.MODEL),
+        )
+    }
+
     /** The installed app's real version (the Go engine's built-in constant is not rebuilt for every release). */
     val versionName: String by lazy {
         try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
@@ -50,6 +59,7 @@ class BDDMApp : Application() {
         adBlocker.loadAsync()
         VideoJobs.init(this)
         YtDlp.initAsync(this)
+        com.shekh.bddm.data.SendToPc.syncShareTarget(this)
     }
 
     private fun createNotificationChannel() {

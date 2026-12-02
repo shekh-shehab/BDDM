@@ -207,3 +207,21 @@ the Worker before they reach storage.
   - `hello`: phone to `pc` box, `{"type":"hello","from":"<phone name>"}`. The PC acks it and marks itself paired.
   - `hello-ack`: PC to `phone` box, `{"type":"hello-ack","from":"<PC name>"}`. The phone marks the pairing confirmed.
   - While waiting for a `hello`, the PC leaves every other message (links, item 63) untouched in the mailbox.
+
+## Items 63 and 64 (as built)
+
+- **Delivery receipt** (new payload type, PC to `phone` box):
+  `{"v":1,"id":"...","type":"delivered","from":"<PC name>","refs":["<link payload id>", ...]}`.
+  The PC sends one after each check in which it added (or skipped as a duplicate) links. The phone marks those
+  links "Delivered to PC". Older phones ignore it (unknown type, acked).
+- **PC (63)**: `phonePairing.Run` checks `GET .../pc/msgs` right after start-up and every 30 s while paired
+  (1 s while `more`, Retry-After on 429, 1-8 min back-off on errors). A `link` goes through the same path as a
+  link pasted into the BDDM window (`handlePasted`: files start, video pages open the video window, magnets the
+  torrent window), then a toast/Windows notification "Downloading a link from <phone>". Only `http`, `https`
+  and `magnet:` links are accepted. Acks happen after the link was added; the last 500 payload ids are kept in
+  `phone-pairing.json` so a re-delivered link is never added twice.
+- **Phone (64)**: "Send to PC" in the share sheet (shown only while paired), in the "Download with BDDM" popup
+  and in the Add download sheet. Links go to a local outbox (`bddm_outbox` prefs). States: Waiting for
+  internet, Sent (on the relay, up to 30 days), Delivered to PC, Failed, Expired. WorkManager retries waiting
+  links when the network is back (same payload id, so the relay keeps one copy) and checks for receipts
+  every 15 min while sent links wait. Settings > Phone link shows PC online / last seen from `GET .../status`.

@@ -27,6 +27,8 @@ fun HandoffConfirmCard(
     onFolder: (String) -> Unit = {},
     onStart: (name: String) -> Unit,
     onCancel: () -> Unit,
+    /** Item 64: shown only while the phone is paired with a PC. */
+    onSendToPc: (() -> Unit)? = null,
 ) {
     var name by remember { mutableStateOf(fileName.ifBlank { "download" }) }
     var edited by remember { mutableStateOf(false) }
@@ -76,6 +78,10 @@ fun HandoffConfirmCard(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (onSendToPc != null) {
+                        TextButton(onClick = onSendToPc) { Text("Send to PC") }
+                        Spacer(Modifier.weight(1f))
+                    }
                     TextButton(onClick = onCancel) { Text("Cancel") }
                     Spacer(Modifier.width(8.dp))
                     Button(
