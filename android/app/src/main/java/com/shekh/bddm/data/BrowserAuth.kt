@@ -133,15 +133,35 @@ object BrowserAuth {
         return body.length >= 10 && alnum >= body.length * 9 / 10 && body.any { it.isDigit() } && body.any { it.isLetter() }
     }
 
+    private val streamExt = setOf("m3u8", "m3u", "mpd", "ts", "m4s", "f4m", "ism")
+    private val mediaExt = setOf("mp4", "webm", "mkv", "m4v", "mov", "m4a", "mp3", "aac")
+    private val genericStems = setOf(
+        "master", "index", "playlist", "manifest", "video", "chunklist", "prog_index", "media",
+        "stream", "main", "mono", "output", "source", "videoplayback", "hls", "dash",
+    )
+
+    /** Item 133: "master.m3u8", "index.m3u8", "video.mp4" say nothing about the video. */
+    fun isGenericStreamName(s: String): Boolean {
+        val t = s.trim()
+        if (t.isEmpty() || t.any { it.isWhitespace() }) return false
+        val name = t.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val stem = name.substringBeforeLast('.').lowercase()
+        if (ext in streamExt) return true
+        val baseStem = stem.trimEnd { it.isDigit() || it == '_' || it == '-' }
+        return (ext in mediaExt || ext.isEmpty()) && (stem in genericStems || baseStem in genericStems)
+    }
+
     fun readableTitle(title: String, pageTitle: String, url: String = ""): String {
         val page = pageTitle.trim()
         val t = title.trim()
-        if (t.isNotBlank() && !looksLikeCodeTitle(t)) return t
-        if (page.isNotBlank() && !looksLikeCodeTitle(page)) return page
+        fun good(x: String) = x.isNotBlank() && !looksLikeCodeTitle(x) && !isGenericStreamName(x)
+        if (good(t)) return t
+        if (good(page)) return page
         val file = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
         val stem = file.substringBeforeLast('.')
-        if (stem.isNotBlank() && !looksLikeCodeTitle(stem) && stem.lowercase() !in setOf("master", "index", "playlist", "manifest", "video")) return stem
-        return t.ifBlank { page }.ifBlank { "Video" }
+        if (stem.isNotBlank() && !looksLikeCodeTitle(stem) && !isGenericStreamName(file) && stem.lowercase() !in genericStems) return stem
+        return listOf(t, page).firstOrNull { it.isNotBlank() && !isGenericStreamName(it) } ?: "Video"
     }
 
     fun isPlaylistBody(text: String): Boolean {

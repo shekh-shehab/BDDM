@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const AppVersion = "1.6.3"
+const AppVersion = "1.7.5"
 
 const (
 	StatusQueued      = "Queued"

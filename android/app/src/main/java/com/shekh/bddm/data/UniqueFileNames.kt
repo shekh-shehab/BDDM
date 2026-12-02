@@ -17,7 +17,7 @@ object UniqueFileNames {
     private val GENERIC = setOf(
         "master", "manifest", "index", "playlist", "stream", "play", "live",
         "video", "download", "get", "file", "media", "chunklist", "prog_index",
-        "default", "output", "movie", "clip",
+        "default", "output", "movie", "clip", "hls", "dash", "videos", "streams",
     )
     private val ID_KEYS = setOf(
         "id", "v", "video", "video_id", "videoid", "vid", "post", "post_id", "postid",

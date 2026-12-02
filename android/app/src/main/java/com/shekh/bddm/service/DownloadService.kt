@@ -41,9 +41,13 @@ class DownloadService : Service() {
         running = true
     }
 
+    @Volatile private var lastStatus: Status? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Must call startForeground quickly after startForegroundService.
-        showStatus(Status("Starting…", "", -1, 0, 0))
+        // Item 123: a tapped download shows "Starting download…" with its name right away.
+        val starting = intent?.getStringExtra(EXTRA_NAME)
+        showStatus(StartStatus.forKick(starting, lastStatus))
         if (loopJob?.isActive != true) loopJob = scope.launch { loop() }
         when (intent?.action) {
             ACTION_VIDEO -> {
@@ -71,6 +75,7 @@ class DownloadService : Service() {
     data class Status(val title: String, val text: String, val percent: Int, val active: Int, val queued: Int)
 
     private fun showStatus(s: Status) {
+        lastStatus = s
         val open = openDownloadsPending(0)
         val b = NotificationCompat.Builder(this, BDDMApp.CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_download)
@@ -80,6 +85,9 @@ class DownloadService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            // Item 123: Android 12+ may hold a foreground-service notification back for up
+            // to 10 s unless the app asks for it to be shown at once.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (s.text.isNotBlank()) b.setContentText(s.text)
         if (s.active > 0 || s.queued > 0) {
             if (s.percent in 0..100) b.setProgress(100, s.percent, false) else b.setProgress(0, 0, true)
@@ -123,33 +131,10 @@ class DownloadService : Service() {
 
     /** Pure aggregation: one line for everything that is running. */
     private fun summarize(go: List<com.shekh.bddm.data.Job>, goQueued: Int, videos: List<VideoJob>): Status {
-        val count = go.size + videos.size
-        var speed = go.sumOf { it.speed } + videos.sumOf { it.speed }
-        var total = go.filter { it.size > 0 }.sumOf { it.size } + videos.filter { it.total > 0 }.sumOf { it.total }
-        var done = go.filter { it.size > 0 }.sumOf { it.done } + videos.filter { it.total > 0 }.sumOf { it.doneBytes }
-        val pct = when {
-            total > 0 -> ((done * 100) / total).toInt()
-            count == 1 && videos.size == 1 && videos[0].percent > 0f -> videos[0].percent.toInt()
-            else -> -1
-        }
-        val title = when {
-            count == 1 && go.size == 1 -> go[0].name.ifBlank { "Downloading" }
-            count == 1 && videos.size == 1 -> videos[0].title
-            count > 1 -> "Downloading $count files"
-            else -> if (goQueued > 0) "$goQueued queued" else "Preparing…"
-        }
-        val wait = NetworkWatcher.waitingReason()
-        val text = buildString {
-            if (pct >= 0) append("$pct%")
-            if (speed > 0) { if (isNotEmpty()) append(" · "); append(formatSpeed(speed)) }
-            if (total > 0 && speed > 0) {
-                val eta = ((total - done) / speed).toLong()
-                if (eta > 0) { append(" · "); append(formatEta(eta)).append(" left") }
-            }
-            if (goQueued > 0 && count > 0) { append(" · $goQueued queued") }
-            if (isEmpty()) append(videos.firstOrNull()?.message?.ifBlank { null } ?: wait.ifBlank { "Connecting…" })
-        }
-        return Status(title, text, pct, count, goQueued)
+        val items = go.map { NotifySummary.Item(it.name, it.done, it.size, it.speed) } +
+            videos.map { NotifySummary.Item(it.title, it.doneBytes, it.total, it.speed, it.percent, it.message, it.totalEstimated, it.part, it.parts) }
+        val r = NotifySummary.build(items, goQueued, NetworkWatcher.waitingReason())
+        return Status(r.title, r.text, r.percent, items.size, goQueued)
     }
 
     private fun stopSelfNow() {
@@ -265,17 +250,22 @@ class DownloadService : Service() {
                     }
                 }
                 val limit = try { JSONObject(EngineHolder.settings.value).optLong("httpDownloadLimit", 0) } catch (_: Exception) { 0L }
+                val sizes = SizeStabilizer()
                 fun progress(pct: Float, eta: Long, line: String) {
                     val p = YtProgressParser.parse(line)
+                    val shownTotal = if (p != null) sizes.update(p.totalBytes, p.estimated, p.fragIndex, p.fragCount) else 0L
                     val now = System.currentTimeMillis()
                     if (now - lastUi > 400) {
                         lastUi = now
                         VideoJobs.update(jobId) {
                             if (it.status == "Cancelled") it else it.copy(
-                                percent = (p?.percent ?: pct).coerceIn(0f, 100f),
+                                percent = VideoProgress.percent(it.percent, p?.percent ?: pct, p?.fragCount ?: 0),
                                 eta = if (p != null && p.etaSec >= 0) p.etaSec else eta,
                                 speed = p?.speedBps ?: it.speed,
-                                total = if (p != null && p.totalBytes > 0) p.totalBytes else it.total,
+                                total = if (shownTotal > 0) shownTotal else it.total,
+                                totalEstimated = if (shownTotal > 0) p?.estimated == true else it.totalEstimated,
+                                part = if (p != null && p.fragCount > 0) p.fragIndex else it.part,
+                                parts = if (p != null && p.fragCount > 0) p.fragCount else it.parts,
                                 message = if (line.contains("Merging") || line.contains("ExtractAudio")) "Finishing…" else "",
                             )
                         }
@@ -289,7 +279,7 @@ class DownloadService : Service() {
                 }
                 VideoJobs.update(jobId, persistNow = true) {
                     it.copy(status = "Done", percent = 100f, speed = 0.0, eta = 0, file = file.absolutePath,
-                        total = if (file.length() > 0) file.length() else it.total,
+                        total = if (file.length() > 0) file.length() else it.total, totalEstimated = false,
                         title = file.nameWithoutExtension.ifBlank { it.title }, message = "")
                 }
                 scanFile(file.absolutePath)
@@ -382,5 +372,17 @@ class DownloadService : Service() {
         const val EXTRA_COOKIE = "cookie"
         const val EXTRA_UA = "ua"
         const val EXTRA_JOB_ID = "job_id"
+        const val EXTRA_NAME = "starting_name"
+    }
+}
+
+/** Item 123: what the notification says the moment a download is tapped. Pure for tests. */
+object StartStatus {
+    const val STARTING_TITLE = "Starting download…"
+
+    fun forKick(name: String?, last: DownloadService.Status?): DownloadService.Status = when {
+        !name.isNullOrBlank() -> DownloadService.Status(STARTING_TITLE, name, -1, 1, 0)
+        last != null -> last
+        else -> DownloadService.Status("Starting…", "", -1, 0, 0)
     }
 }

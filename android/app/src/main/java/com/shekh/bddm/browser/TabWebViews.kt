@@ -75,6 +75,8 @@ class BrowserUi {
     var onPopupCreated: (childTabId: String) -> Unit = {}
     var onFullscreen: () -> Unit = {}
     var onHistoryChanged: () -> Unit = {}
+    /** Item 124: page-load progress (0-100) of a tab. */
+    var setProgress: (tabId: String, progress: Int) -> Unit = { _, _ -> }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -104,6 +106,9 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
             MediaHooks.BRIDGE_NAME,
         )
         val docStart = MediaHooks.installDocumentStart(this)
+        // Item 126: lets pull-to-refresh know when the page scrolls by itself.
+        addJavascriptInterface(PullHooks.Bridge(), PullHooks.BRIDGE_NAME)
+        val pullStart = PullHooks.install(this)
         setDownloadListener { dUrl, dUa, disposition, mime, length ->
             if (dUrl.startsWith("blob:") || dUrl.startsWith("data:")) {
                 act.ui.snack("This file is created inside the page, so BDDM can't download it.")
@@ -176,6 +181,8 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                     if (current()) act.ui.setAddress(url)
                 }
                 if (!docStart) MediaHooks.inject(view)
+                if (!pullStart) PullHooks.inject(view)
+                if (current()) act.ui.setProgress(tabId, 5)
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 view?.post { act.ui.onHistoryChanged() }
@@ -198,6 +205,11 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 }
                 MediaHooks.inject(view)
                 MediaHooks.rescan(view)
+                PullHooks.inject(view)
+                if (current()) {
+                    act.ui.setProgress(tabId, 100)
+                    act.refreshLayout?.isRefreshing = false
+                }
                 MediaDetector.updateTitle(tabId, t.title)
                 view?.postDelayed({
                     val bmp = view.let { TabThumbs.capture(it) }
@@ -236,6 +248,12 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 resultMsg.sendToTarget()
                 view?.post { act.ui.onPopupCreated(child.id) }
                 return true
+            }
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (current()) {
+                    act.ui.setProgress(tabId, newProgress)
+                    if (newProgress >= 100) act.refreshLayout?.isRefreshing = false
+                }
             }
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 val t = tab() ?: return

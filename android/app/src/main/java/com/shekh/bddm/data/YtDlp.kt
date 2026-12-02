@@ -35,6 +35,8 @@ data class VideoInfo(
 )
 
 object YtDlp {
+    /** Item 137: 8–16 parallel HLS segments; 12 was 2.6x faster than 1 on a real 64-part stream. */
+    const val CONCURRENT_FRAGMENTS = 12
     @Volatile var ready = false
     @Volatile var initError: String? = null
     @Volatile var version: String = ""
@@ -142,7 +144,15 @@ object YtDlp {
         }
     }
 
-    fun probe(url: String, referer: String = "", userAgent: String = "", cookie: String = ""): VideoInfo {
+    /** Item 143: one yt-dlp run per video per session; parallel asks share the run. */
+    val probeCache = ProbeCache<VideoInfo>()
+
+    fun probe(url: String, referer: String = "", userAgent: String = "", cookie: String = ""): VideoInfo =
+        probeCache.getOrLoad(url, keep = { it.formats.isNotEmpty() || it.title.isNotBlank() }) {
+            probeUncached(url, referer, userAgent, cookie)
+        }
+
+    private fun probeUncached(url: String, referer: String, userAgent: String, cookie: String): VideoInfo {
         if (!await()) throw IllegalStateException(initError ?: "yt-dlp is not ready")
         val req = YoutubeDLRequest(url)
         applyHeaders(req, url, referer, userAgent, cookie)
@@ -310,6 +320,8 @@ object YtDlp {
         req.addOption("--newline")
         req.addOption("--retries", "5")
         req.addOption("--fragment-retries", "10")
+        // Item 137: HLS/DASH parts are fetched in parallel (yt-dlp ignores this for single files).
+        req.addOption("--concurrent-fragments", CONCURRENT_FRAGMENTS.toString())
         if (limitBps > 0) req.addOption("--limit-rate", "${limitBps / 1024}K")
         if (formatId.startsWith("audio:") || formatId == "bestaudio") {
             // Item 51: audio only, converted to MP3.

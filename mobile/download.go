@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -144,17 +145,29 @@ func (e *Engine) download(ctx context.Context, j *job) error {
 	var wg sync.WaitGroup
 	stop := ctx.Done()
 
+	// Item 141: if a server answers a ranged request with the whole file
+	// (HTTP 200), the parallel plan is unsafe. Stop every part and fall back
+	// to one connection from byte 0.
+	var rangeIgnored atomic.Bool
+	partCtx, cancelParts := context.WithCancel(ctx)
+	defer cancelParts()
+
 	runPart := func(i int) {
 		defer wg.Done()
 		var partErr error
 		for try := 1; try <= 5; try++ {
-			if ctx.Err() != nil {
+			if partCtx.Err() != nil {
 				return
 			}
-			err := e.fetchPart(ctx, f, j.URL, j.Headers, &parts[i], info, &done, func() {
+			err := e.fetchPart(partCtx, f, j.URL, j.Headers, &parts[i], info, &done, func() {
 				e.publishProgress(j, parts, info.Size, &done)
 			})
-			if err == nil || ctx.Err() != nil {
+			if errors.Is(err, errRangeIgnored) {
+				rangeIgnored.Store(true)
+				cancelParts()
+				return
+			}
+			if err == nil || partCtx.Err() != nil {
 				return
 			}
 			partErr = err
@@ -188,6 +201,31 @@ func (e *Engine) download(ctx context.Context, j *job) error {
 		}
 	}
 	wg.Wait()
+	if ctx.Err() == nil && rangeIgnored.Load() {
+		to := info.Size - 1
+		if to < 0 {
+			to = -1
+		}
+		parts = []partState{{From: 0, To: to, Done: 0}}
+		done.Store(0)
+		firstErr = nil
+		j.mu.Lock()
+		j.Done = 0
+		j.segs = nil
+		j.xferStart = time.Now()
+		j.xferFrom = 0
+		j.mu.Unlock()
+		save()
+		partCtx, cancelParts = context.WithCancel(ctx)
+		defer cancelParts()
+		rangeIgnored.Store(false)
+		wg.Add(1)
+		runPart(0)
+		if rangeIgnored.Load() && ctx.Err() == nil {
+			save()
+			return fmt.Errorf("the server did not send the requested part of the file")
+		}
+	}
 	if ctx.Err() != nil {
 		save()
 		return ctx.Err()
@@ -231,7 +269,8 @@ func (e *Engine) publishProgress(j *job, parts []partState, size int64, done *at
 	}
 	if len(parts) >= 2 && size > 0 {
 		info := &SegInfo{Kind: "parts", Segs: make([]SegView, 0, len(parts))}
-		for _, p := range parts {
+		for i := range parts {
+			p := partState{From: parts[i].From, To: parts[i].To, Done: atomic.LoadInt64(&parts[i].Done)}
 			w := p.To - p.From + 1
 			if w < 0 {
 				w = 0
@@ -274,6 +313,11 @@ func (e *Engine) fetchPart(ctx context.Context, f *os.File, rawURL string, heade
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return fmt.Errorf("the server returned HTTP %d", resp.StatusCode)
 	}
+	if resp.StatusCode == http.StatusOK && !wholeFileOK(from, to, info.Size) {
+		// We asked for a range but got the whole file; writing it at
+		// "from" would corrupt the download.
+		return errRangeIgnored
+	}
 	off := from
 	buf := make([]byte, 64*1024)
 	r := io.Reader(resp.Body)
@@ -281,6 +325,14 @@ func (e *Engine) fetchPart(ctx context.Context, f *os.File, rawURL string, heade
 	lastTick := time.Now()
 	for {
 		n, err := r.Read(buf)
+		if to >= 0 && off+int64(n) > to+1 {
+			// Never write past this part's end, even if the server sends more.
+			n = int(to + 1 - off)
+			if n < 0 {
+				n = 0
+			}
+			err = io.EOF
+		}
 		if n > 0 {
 			if _, werr := f.WriteAt(buf[:n], off); werr != nil {
 				return werr
@@ -288,7 +340,7 @@ func (e *Engine) fetchPart(ctx context.Context, f *os.File, rawURL string, heade
 			off += int64(n)
 			atomicAdd := int64(n)
 			// If we already counted some Done, only add new bytes.
-			p.Done = off - p.From
+			atomic.StoreInt64(&p.Done, off-p.From)
 			done.Add(atomicAdd)
 			if tick != nil && time.Since(lastTick) >= 400*time.Millisecond {
 				tick()
@@ -310,6 +362,18 @@ func (e *Engine) fetchPart(ctx context.Context, f *os.File, rawURL string, heade
 // fetchPart's done accounting is wrong if we resume (already counted p.Done).
 // I increment done by n only for new bytes; initial already was stored in done
 // at start. Good.
+
+var errRangeIgnored = errors.New("server ignored the Range request")
+
+// wholeFileOK reports whether an HTTP 200 (full body) answer is safe for a
+// part that starts at "from" and ends at "to": only when the part is the whole
+// file from byte 0.
+func wholeFileOK(from, to, size int64) bool {
+	if from != 0 {
+		return false
+	}
+	return to < 0 || size <= 0 || to >= size-1
+}
 
 func planParts(size int64, n int) []partState {
 	if n < 1 {

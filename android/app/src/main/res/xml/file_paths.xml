@@ -5,4 +5,6 @@
     <cache-path name="cache" path="." />
     <files-path name="files" path="." />
     <external-path name="downloads" path="Download/" />
+    <!-- Item 125: download folders on an SD card. -->
+    <root-path name="root" path="." />
 </paths>

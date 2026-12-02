@@ -16,11 +16,13 @@ object Downloads {
      * Regular file download on the multi-part engine (item 108). Headers carry the browser's
      * cookies/referer/user agent so links that need the browser session still work.
      */
-    fun startHttp(url: String, later: Boolean, fileName: String = "", headers: Map<String, String> = emptyMap(), ctx: Context = com.shekh.bddm.BDDMApp.instance): String? {
+    fun startHttp(url: String, later: Boolean, fileName: String = "", headers: Map<String, String> = emptyMap(), ctx: Context = com.shekh.bddm.BDDMApp.instance, dirPath: String = ""): String? {
         val direct = GoogleDrive.directUrl(url.trim())
+        // Item 123: the notification appears the moment the download is tapped.
+        if (!later) kick(ctx, fileName.ifBlank { DownloadNames.fromUrl(direct) })
         val page = headers["Referer"].orEmpty()
         val h = HashMap(BrowserAuth.complete(direct, page, headers))
-        val dir = java.io.File(com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath)
+        val dir = java.io.File(dirPath.ifBlank { com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath })
         val unique = if (fileName.isNotBlank()) UniqueFileNames.allocate(dir, fileName) else fileName
         val id = try {
             EngineHolder.engine?.addWithHeaders(direct, dir.absolutePath,
@@ -30,7 +32,6 @@ object Downloads {
             if (later) EngineHolder.engine?.pause(id) else NetworkWatcher.holdIfNeeded(id)
         }
         EngineHolder.refresh()
-        if (!later) kick(ctx)
         return id
     }
 
@@ -38,14 +39,17 @@ object Downloads {
     fun startPending(ctx: Context, item: PendingDownload, later: Boolean) {
         when (item.kind) {
             PendingDownload.Kind.Video -> startVideo(ctx, item, later)
-            else -> startHttp(item.url, later, item.fileName, item.headers + (if (item.referer.isNotBlank()) mapOf("Referer" to item.referer) else emptyMap()), ctx)
+            else -> startHttp(item.url, later, item.customName.ifBlank { item.fileName },
+                item.headers + (if (item.referer.isNotBlank()) mapOf("Referer" to item.referer) else emptyMap()), ctx, item.dir)
         }
     }
 
     /** Makes sure the foreground service is running to show progress; it stops itself when idle (bug 113). */
-    fun kick(ctx: Context) {
+    fun kick(ctx: Context, startingName: String? = null) {
         try {
-            ContextCompat.startForegroundService(ctx, Intent(ctx, DownloadService::class.java).setAction(DownloadService.ACTION_KICK))
+            val i = Intent(ctx, DownloadService::class.java).setAction(DownloadService.ACTION_KICK)
+            if (!startingName.isNullOrBlank()) i.putExtra(DownloadService.EXTRA_NAME, startingName)
+            ContextCompat.startForegroundService(ctx, i)
         } catch (_: Exception) { }
     }
 
@@ -71,14 +75,17 @@ object Downloads {
             return
         }
         LaterStore.remove(item.url)
-        val dir = java.io.File(com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath)
+        val dir = java.io.File(item.dir.ifBlank { com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath })
         val ext = if (item.qualityId.startsWith("audio:")) "mp3" else "mp4"
+        kick(ctx, item.customName.ifBlank { item.title })
         val headers = BrowserAuth.complete(item.url, item.referer, item.headers)
-        val name = UniqueFileNames.allocate(dir, UniqueFileNames.suggested(item.title, item.url, ext = ext))
+        val wanted = if (item.customName.isNotBlank()) DownloadNames.withExtension(item.customName, ext)
+            else UniqueFileNames.suggested(item.title, item.url, ext = ext)
+        val name = UniqueFileNames.allocate(dir, wanted)
         val jobId = "v" + System.nanoTime().toString(36)
         VideoJobs.add(
             VideoJob(
-                id = jobId, url = item.url, title = item.title.ifBlank { name },
+                id = jobId, url = item.url, title = item.customName.substringBeforeLast('.').ifBlank { item.title }.ifBlank { name },
                 referer = item.referer.ifBlank { headers["Referer"].orEmpty() }, format = item.qualityId,
                 dir = dir.absolutePath, outputName = name,
                 cookie = headers["Cookie"].orEmpty(),

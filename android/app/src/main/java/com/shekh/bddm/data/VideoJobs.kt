@@ -28,6 +28,9 @@ data class VideoJob(
     val cookie: String = "",
     val userAgent: String = "",
     val origin: String = "",
+    val part: Int = 0,               // item 135: HLS part being fetched
+    val parts: Int = 0,              // item 135: number of HLS parts, 0 = not a stream
+    val totalEstimated: Boolean = false, // item 132: total is yt-dlp's (stabilised) guess
 ) {
     val doneBytes: Long get() = if (total > 0) (total * percent / 100f).toLong() else 0
     val active get() = status == "Queued" || status == "Downloading"

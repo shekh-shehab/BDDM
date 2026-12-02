@@ -71,6 +71,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 class BrowserActivity : ComponentActivity() {
     lateinit var store: BrowserStore
     var webView: WebView? = null
+    /** Item 126: the pull-to-refresh wrapper around the current WebView. */
+    var refreshLayout: BrowserSwipeRefresh? = null
+    @Volatile var addressEditing = false
     val tabViews = TabWebViews()
     val ui = BrowserUi()
     var customView: View? = null
@@ -220,6 +223,7 @@ fun BrowserRoot(act: BrowserActivity) {
     var idx by remember { mutableStateOf(store.currentIndex()) }
     val tab = tabs.getOrNull(idx) ?: tabs.first()
     var address by remember { mutableStateOf(tab.url) }
+    var pageProgress by remember { mutableStateOf("" to 100) }
     var field by remember { mutableStateOf(TextFieldValue(tab.url)) }
     var addrFocused by remember { mutableStateOf(false) }
     var userTyped by remember { mutableStateOf(false) }
@@ -242,6 +246,7 @@ fun BrowserRoot(act: BrowserActivity) {
     var showBookmarks by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    SideEffect { act.addressEditing = editing }
     var bookmarkTick by remember { mutableStateOf(0) }
     val addressFocus = remember { FocusRequester() }
     var blocked by remember { mutableStateOf(0) }
@@ -433,6 +438,7 @@ fun BrowserRoot(act: BrowserActivity) {
     }
 
     act.ui.setAddress = { address = it }
+    act.ui.setProgress = { id, p -> pageProgress = id to p }
     act.ui.setBlocked = { blocked = it }
     act.ui.snack = { snack = it }
     act.ui.considerOpen = { fromId, u -> considerOpen(u, fromId) }
@@ -613,11 +619,17 @@ fun BrowserRoot(act: BrowserActivity) {
                     }
                 }
                 Box(Modifier.weight(1f)) {
+                    // Item 126: SwipeRefreshLayout needs one fixed child, so tabs swap inside a frame.
                     AndroidView(factory = { c ->
-                        FrameLayout(c).apply {
+                        BrowserSwipeRefresh(c, act).apply {
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                            addView(FrameLayout(c).apply { id = R_ID_WEB_FRAME }, ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                            act.refreshLayout = this
                         }
-                    }, modifier = Modifier.fillMaxSize(), update = { container ->
+                    }, modifier = Modifier.fillMaxSize(), update = { swipe ->
+                        val container = swipe.findViewById<FrameLayout>(R_ID_WEB_FRAME)
+                        act.refreshLayout = swipe
                         val wv = act.tabViews.obtain(act, container.context, tab.id, loadUrl = true, url = tab.url)
                         if (wv.parent !== container) {
                             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -629,6 +641,16 @@ fun BrowserRoot(act: BrowserActivity) {
                         }
                         act.webView = wv
                     })
+                    // Item 124: Chrome-style thin load bar right under the address bar.
+                    val (progTab, prog) = pageProgress
+                    if (progTab == tab.id && PullRefreshPolicy.progressVisible(prog)) {
+                        LinearProgressIndicator(
+                            progress = { prog.coerceIn(5, 100) / 100f },
+                            modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().height(2.5.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent,
+                        )
+                    }
                     if (suggestions.isNotEmpty() && addrFocused) {
                         SuggestionList(
                             suggestions,
@@ -737,10 +759,11 @@ fun BrowserRoot(act: BrowserActivity) {
             DetectedMediaSheet(
                 items = detected,
                 pageThumb = MediaDetector.pageThumb(tab.id),
+                pageTitle = tab.title,
                 onDismiss = { showDetected = false },
                 onDownload = { picks, later ->
                     showDetected = false
-                    picks.forEach { Downloads.startPending(ctx, it.toPending(), later) }
+                    picks.forEach { Downloads.startPending(ctx, it.toPending(tab.title), later) }
                     snack = when {
                         picks.isEmpty() -> null
                         later -> "Saved ${picks.size} for later."
@@ -983,11 +1006,12 @@ private fun SuggestionList(items: List<Suggestion>, modifier: Modifier, onPick: 
 }
 
 /** Turns a pick from the sheet into a download: files go to the multi-part engine, streams to yt-dlp. */
-private fun MediaPick.toPending(): PendingDownload {
+private fun MediaPick.toPending(pageTitle: String = ""): PendingDownload {
     val raw = option.item
     val captured = BrowserAuth.preferredStream(MediaDetector.all.value.values.flatten(), raw.url)
     val m = captured ?: raw
-    val title = BrowserAuth.readableTitle(group.title, raw.title, m.url)
+    // Item 133: "master.m3u8" is not a name; the page title is.
+    val title = BrowserAuth.readableTitle(group.title, BrowserAuth.readableTitle(raw.title, pageTitle, ""), m.url)
     val headers = BrowserAuth.headers(m.url, m.pageUrl.ifBlank { raw.pageUrl }, BrowserAuth.browserUserAgent())
     val referer = m.pageUrl.ifBlank { raw.pageUrl }
     return when {
@@ -1099,3 +1123,6 @@ private suspend fun findVideosOnPage(pageUrl: String, pageTitle: String): Boolea
         true
     } catch (_: Throwable) { false }
 }
+
+/** View id of the frame that holds the current tab's WebView inside the pull-to-refresh layout. */
+private const val R_ID_WEB_FRAME = 0x0B0D0126

@@ -84,6 +84,7 @@
             android:exported="true"
             android:label="@string/handoff_label"
             android:theme="@style/Theme.BDDM.Handoff"
+            android:windowSoftInputMode="adjustResize"
             android:excludeFromRecents="true"
             android:autoRemoveFromRecents="true"
             android:taskAffinity="com.shekh.bddm.handoff"

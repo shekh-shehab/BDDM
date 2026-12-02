@@ -39,6 +39,7 @@ data class MediaPick(val group: MediaGroup, val option: QualityOption, val audio
 fun DetectedMediaSheet(
     items: List<DetectedMedia>,
     pageThumb: String,
+    pageTitle: String = "",
     onDismiss: () -> Unit,
     onDownload: (List<MediaPick>, later: Boolean) -> Unit,
     onPreview: (MediaPick) -> Unit,
@@ -131,6 +132,7 @@ fun DetectedMediaSheet(
                         MediaCard(
                             g = g,
                             pageThumb = pageThumb,
+                            pageTitle = pageTitle,
                             isSelected = selected[g.key] == true,
                             chosen = choice[g.key] ?: 0,
                             onToggle = { selected[g.key] = !(selected[g.key] ?: false) },
@@ -174,6 +176,7 @@ fun DetectedMediaSheet(
 private fun MediaCard(
     g: MediaGroup,
     pageThumb: String,
+    pageTitle: String,
     isSelected: Boolean,
     chosen: Int,
     onToggle: () -> Unit,
@@ -197,17 +200,17 @@ private fun MediaCard(
             Thumb(g, pageThumb, opt.item.pageUrl)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(g.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Item 133: never show "master.m3u8" when the page has a real title.
+                Text(BrowserAuth.readableTitle(g.title, pageTitle, opt.item.url), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     QualityChip(opt.label, opt.height, g.kind)
-                    val meta = listOfNotNull(
-                        if (opt.sizeBytes > 0) (if (g.kind == MediaKind.HLS || g.kind == MediaKind.DASH) "≈ " else "") + formatBytes(opt.sizeBytes) else null,
-                        opt.item.host.removePrefix("www.").ifBlank { null },
-                    ).joinToString(" · ")
-                    Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Item 134: resolution, duration and approximate size for every item.
+                    Text(MediaGrouping.detailLine(g, opt), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(g.kind.label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                Text(listOfNotNull(g.kind.label, opt.item.host.removePrefix("www.").ifBlank { null }).joinToString(" · "),
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Checkbox(checked = isSelected, onCheckedChange = { onToggle() })

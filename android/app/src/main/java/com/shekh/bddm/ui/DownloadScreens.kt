@@ -138,10 +138,16 @@ fun DownloadListScreen(
                                 Downloads.startVideo(ctx, PendingDownload(v.url, v.title, kind = PendingDownload.Kind.Video, qualityId = v.format, referer = v.referer), later = false)
                             },
                             onRemove = { VideoJobs.remove(v.id) },
+                            onOpenFile = { FileOpener.open(ctx, v.file) },
                         )
                     }
                     items(filtered, key = { it.id }) { job ->
-                        JobCard(job, onClick = { onOpen(job) })
+                        // Item 125: a finished file opens in its default app; details stay one tap away.
+                        JobCard(
+                            job,
+                            onClick = { if (job.status == "Done") FileOpener.open(ctx, finishedPath(job)) else onOpen(job) },
+                            onDetails = if (job.status == "Done") ({ onOpen(job) }) else null,
+                        )
                     }
                 }
             }
@@ -182,11 +188,13 @@ private fun LaterCard(item: PendingDownload, onStart: () -> Unit, onRemove: () -
 }
 
 @Composable
-private fun VideoJobCard(v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit) {
+private fun VideoJobCard(v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit, onOpenFile: () -> Unit = {}) {
+    val done = v.status == "Done" && v.file.isNotBlank()
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+            .clickable(enabled = done, onClick = onOpenFile)
             .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -210,25 +218,14 @@ private fun VideoJobCard(v: VideoJob, onCancel: () -> Unit, onRetry: () -> Unit,
             )
         }
         Spacer(Modifier.height(6.dp))
-        val meta = buildString {
-            append(if (v.format.startsWith("audio:")) "Audio (MP3)" else "Video")
-            if (v.status == "Downloading" && v.percent > 0f) append("  ·  ").append(v.percent.toInt()).append("%")
-            if (v.total > 0) {
-                append("  ·  ")
-                if (v.status == "Downloading") append(formatBytes(v.doneBytes)).append(" / ")
-                append(formatBytes(v.total))
-            }
-            if (v.status == "Downloading" && v.speed > 0) append("  ·  ").append(formatSpeed(v.speed))
-            if (v.status == "Downloading" && v.eta > 0) append("  ·  ").append(formatEta(v.eta)).append(" left")
-            if (v.message.isNotBlank()) append("  ·  ").append(v.message)
-            if (v.status == "Done" && v.file.isNotBlank()) append("  ·  ").append(v.file.substringAfterLast('/'))
-        }
+        val meta = VideoMeta.text(v)
         Text(meta, fontSize = 11.sp, color = if (v.status == "Error") DangerDark else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (v.active) TextButton(onClick = onCancel) { Text("Cancel") }
             else {
                 if (v.status == "Error" || v.status == "Cancelled") TextButton(onClick = onRetry) { Text("Retry") }
                 TextButton(onClick = onRemove) { Text("Remove") }
+                if (done) TextButton(onClick = onOpenFile) { Text("Open") }
             }
         }
     }
@@ -245,7 +242,7 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-fun JobCard(job: Job, onClick: () -> Unit) {
+fun JobCard(job: Job, onClick: () -> Unit, onDetails: (() -> Unit)? = null) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surface)
@@ -279,6 +276,12 @@ fun JobCard(job: Job, onClick: () -> Unit) {
             if (job.status == "Error" && job.error.isNotBlank()) append("  ·  ").append(job.error)
         }
         Text(meta, fontSize = 11.sp, color = if (job.status == "Error") DangerDark else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        if (onDetails != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDetails) { Text("Details") }
+                TextButton(onClick = onClick) { Text("Open") }
+            }
+        }
     }
 }
 
@@ -422,7 +425,11 @@ fun ConfirmQueueSheet(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding()) {
             Text(if (items.size == 1) "Download with BDDM" else "${items.size} downloads", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
             Spacer(Modifier.height(8.dp))
-            items.forEachIndexed { i, p ->
+            if (items.size == 1) {
+                // Item 136: one item gets the full pre-download dialog.
+                SingleDownloadFields(items[0]) { onChange(listOf(it)) }
+                Spacer(Modifier.height(12.dp))
+            } else items.forEachIndexed { i, p ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = p.selected, onCheckedChange = { checked ->
                         onChange(items.toMutableList().also { it[i] = p.copy(selected = checked) })
@@ -430,27 +437,7 @@ fun ConfirmQueueSheet(
                     Column(Modifier.weight(1f)) {
                         Text(p.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(p.subtitle.ifBlank { p.url }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (p.loading && p.formats.isEmpty()) {
-                            Text("Reading available qualities…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (p.formats.isNotEmpty()) {
-                            var expanded by remember { mutableStateOf(false) }
-                            val selected = p.formats.firstOrNull { it.id == p.qualityId } ?: p.formats.first()
-                            Box {
-                                TextButton(onClick = { expanded = true }) { Text(selected.label) }
-                                DropdownMenu(expanded, { expanded = false }) {
-                                    p.formats.forEach { f ->
-                                        DropdownMenuItem(text = { Text(buildString {
-                                            append(f.label)
-                                            if (f.size > 0) append("  ·  ").append(formatBytes(f.size))
-                                        }) }, onClick = {
-                                            onChange(items.toMutableList().also { it[i] = p.copy(qualityId = f.id) })
-                                            expanded = false
-                                        })
-                                    }
-                                }
-                            }
-                        }
+                        QualityPicker(p) { q -> onChange(items.toMutableList().also { it[i] = p.copy(qualityId = q) }) }
                     }
                 }
             }
@@ -458,9 +445,94 @@ fun ConfirmQueueSheet(
                 TextButton(onClick = { onConfirm(true) }) { Text("Download later") }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("Cancel") }
-                Button(onClick = { onConfirm(false) }) { Text(if (items.size == 1) "Start download" else "Download selected") }
+                val one = items.singleOrNull()
+                val free = remember(one?.dir) { one?.let { DownloadNames.freeBytes(java.io.File(it.dir.ifBlank { com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath })) } ?: 0L }
+                Button(
+                    onClick = { onConfirm(false) },
+                    enabled = one == null || PreDownloadCheck.canStart(one.customName.ifBlank { one.title }, pendingSize(one), free),
+                    shape = RoundedCornerShape(14.dp),
+                ) { Text(if (items.size == 1) "Start" else "Download selected") }
             }
             Spacer(Modifier.height(12.dp))
         }
     }
 }
+
+/** Size shown for a queued item: the picked quality's estimate, else what the browser reported. */
+internal fun pendingSize(p: PendingDownload): Long {
+    val f = p.formats.firstOrNull { it.id == p.qualityId } ?: p.formats.firstOrNull()
+    return if (f != null && f.size > 0) f.size else p.size.coerceAtLeast(0)
+}
+
+@Composable
+private fun QualityPicker(p: PendingDownload, onPick: (String) -> Unit) {
+    if (p.loading && p.formats.isEmpty()) {
+        Text("Reading available qualities…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (p.formats.isNotEmpty()) {
+        var expanded by remember { mutableStateOf(false) }
+        val selected = p.formats.firstOrNull { it.id == p.qualityId } ?: p.formats.first()
+        Box {
+            TextButton(onClick = { expanded = true }) { Text(selected.label) }
+            DropdownMenu(expanded, { expanded = false }) {
+                p.formats.forEach { f ->
+                    DropdownMenuItem(text = { Text(buildString {
+                        append(f.label)
+                        if (f.size > 0) append("  ·  ").append(formatBytes(f.size))
+                    }) }, onClick = {
+                        onPick(f.id)
+                        expanded = false
+                    })
+                }
+            }
+        }
+    }
+}
+
+/** Item 136: name, folder, size and free space for a single download. */
+@Composable
+private fun SingleDownloadFields(p: PendingDownload, onChange: (PendingDownload) -> Unit) {
+    val prefsDir = remember { com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile() }
+    val folders = remember {
+        DownloadNames.folderChoices(
+            android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+            android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS),
+            prefsDir,
+        )
+    }
+    val folder = p.dir.ifBlank { prefsDir.absolutePath }
+    val auto = if (p.kind == PendingDownload.Kind.File) p.fileName.ifBlank { p.title } else p.title
+    var name by remember(p.url) { mutableStateOf(p.customName.ifBlank { auto }) }
+    LaunchedEffect(auto) { if (p.customName.isBlank()) name = auto }
+    val free = remember(folder) { DownloadNames.freeBytes(java.io.File(folder)) }
+    val size = pendingSize(p)
+    if (p.subtitle.isNotBlank() && p.subtitle != p.url) {
+        Text(p.subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(bottom = 8.dp))
+    }
+    PreDownloadFields(
+        name = name,
+        onName = { typed ->
+            name = typed
+            val custom = when {
+                typed.isBlank() || typed == auto -> ""
+                p.kind == PendingDownload.Kind.Video -> typed
+                else -> DownloadNames.forFile(typed, p.fileName)
+            }
+            onChange(p.copy(customName = custom))
+        },
+        size = size,
+        sizeIsEstimate = p.kind == PendingDownload.Kind.Video,
+        folder = folder,
+        folders = folders,
+        onFolder = { path -> onChange(p.copy(dir = if (path == prefsDir.absolutePath) "" else path)) },
+        freeBytes = free,
+        nameLabel = if (p.kind == PendingDownload.Kind.Video) "Video name" else "File name",
+    )
+    QualityPicker(p) { q -> onChange(p.copy(qualityId = q)) }
+}
+
+/** Where a finished engine download lives on the phone. */
+internal fun finishedPath(job: Job): String =
+    try { EngineHolder.engine?.filePath(job.id) } catch (_: Exception) { null }?.takeIf { it.isNotBlank() }
+        ?: java.io.File(job.dir, job.name).absolutePath

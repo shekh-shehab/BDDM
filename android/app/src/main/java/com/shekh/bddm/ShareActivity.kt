@@ -13,6 +13,7 @@ import com.shekh.bddm.browser.BrowserActivity
 import com.shekh.bddm.data.HandoffPolicy
 import com.shekh.bddm.data.PendingDownload
 import com.shekh.bddm.data.Downloads
+import com.shekh.bddm.data.DownloadNames
 import com.shekh.bddm.ui.BDDMTheme
 import com.shekh.bddm.ui.HandoffConfirmCard
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +58,10 @@ class ShareActivity : ComponentActivity() {
                     fileName = item.fileName,
                     size = item.size,
                     folder = folder,
-                    onStart = { startDownload() },
+                    folders = folderChoices(),
+                    freeBytes = { DownloadNames.freeBytes(java.io.File(it)) },
+                    onFolder = { folder = it },
+                    onStart = { typed -> startDownload(typed) },
                     onCancel = { cancel() },
                 )
             }
@@ -122,10 +126,21 @@ class ShareActivity : ComponentActivity() {
         )
     }
 
-    private fun startDownload() {
+    private fun folderChoices(): List<Pair<String, String>> = DownloadNames.folderChoices(
+        android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+        android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS),
+        BDDMApp.instance.prefs.downloadDirFile(),
+    )
+
+    private fun startDownload(typedName: String = "") {
         if (started) return
         val item = parsed ?: run { finish(); return }
         started = true
+        val custom = when {
+            typedName.isBlank() -> ""
+            item.kind == PendingDownload.Kind.Video -> typedName
+            else -> DownloadNames.forFile(typedName, item.fileName)
+        }
         val pending = PendingDownload(
             url = item.url,
             title = item.fileName.ifBlank { item.url },
@@ -135,6 +150,8 @@ class ShareActivity : ComponentActivity() {
             fileName = item.fileName,
             size = item.size,
             headers = item.headers,
+            dir = if (folder == BDDMApp.instance.prefs.downloadDirFile().absolutePath) "" else folder,
+            customName = custom,
         )
         Downloads.startPending(this, pending, later = false)
         finish()

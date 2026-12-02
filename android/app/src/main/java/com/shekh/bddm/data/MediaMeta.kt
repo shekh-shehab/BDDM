@@ -421,6 +421,29 @@ object MediaGrouping {
         return UniqueFileNames.suggested(title, url, height, ext)
     }
 
+    /**
+     * Item 134: "1920×1080 · 3:25 · ≈ 120.0 MB" for one quality of a detected video.
+     * Missing facts say so instead of being left out, so every row reads the same.
+     */
+    fun detailLine(g: MediaGroup, opt: QualityOption): String {
+        val variant = opt.item.variants.firstOrNull { it.isVideo && it.height == opt.height && it.width > 0 }
+        val w = variant?.width ?: if (opt.item.height == opt.height) opt.item.width else 0
+        val res = when {
+            g.kind == MediaKind.AUDIO -> "Audio"
+            w > 0 && opt.height > 0 -> "${w}×${opt.height}"
+            opt.height > 0 -> "${opt.height}p"
+            else -> "Resolution unknown"
+        }
+        val dur = formatDuration(g.durationSec).ifBlank { "Length unknown" }
+        val estimate = g.kind == MediaKind.HLS || g.kind == MediaKind.DASH || g.kind == MediaKind.PAGE || g.kind == MediaKind.EMBED
+        val size = when {
+            opt.sizeBytes > 0 -> (if (estimate) "≈ " else "") + formatBytes(opt.sizeBytes)
+            !opt.item.probed -> "Checking size…"
+            else -> "Size unknown"
+        }
+        return "$res · $dur · $size"
+    }
+
     fun formatDuration(sec: Double): String {
         if (sec <= 0) return ""
         val t = sec.toLong()

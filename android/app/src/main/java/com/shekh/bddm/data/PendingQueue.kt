@@ -28,6 +28,10 @@ data class PendingDownload(
     val headers: Map<String, String> = emptyMap(),
     /** Browser tab that captured this file, used to close a download-only popup. */
     val sourceTabId: String = "",
+    /** Item 136: folder picked in the pre-download dialog; blank = the default folder. */
+    val dir: String = "",
+    /** Item 136: name the user typed in the pre-download dialog; blank = automatic. */
+    val customName: String = "",
 ) {
     enum class Kind { File, Video }
 }
