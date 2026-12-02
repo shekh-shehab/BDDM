@@ -15,7 +15,7 @@ Target amd64-unicode
 !insertmacro GetOptions
 
 !ifndef VERSION
-  !define VERSION "1.5.11"
+  !define VERSION "1.5.12"
 !endif
 !define APP "BDDM"
 !define APPNAME "BDDM Download Manager"
