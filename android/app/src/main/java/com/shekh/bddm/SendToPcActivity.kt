@@ -5,7 +5,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import com.shekh.bddm.data.SendToPc
-import com.shekh.bddm.data.extractUrl
+import com.shekh.bddm.data.extractUrlOrMagnet
 
 /**
  * Item 64: the "Send to PC" entry in Android's share sheet (enabled only while paired). It takes the first
@@ -21,8 +21,7 @@ class SendToPcActivity : ComponentActivity() {
 
     private fun handle(i: Intent?) {
         val text = i?.getStringExtra(Intent.EXTRA_TEXT) ?: i?.dataString ?: ""
-        val magnet = Regex("""magnet:\?\S+""").find(text)?.value
-        val url = extractUrl(text) ?: magnet
+        val url = extractUrlOrMagnet(text)
         if (url == null) {
             Toast.makeText(this, "No link found to send to the PC.", Toast.LENGTH_LONG).show()
             return

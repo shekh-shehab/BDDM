@@ -34,11 +34,11 @@ object LinkPaste {
         "facebook.com" to Site.Facebook, "fb.watch" to Site.Facebook, "fb.com" to Site.Facebook,
     )
 
-    /** The first http(s) link in whatever was typed or pasted (share text like "Look! https://… wow" works). */
+    /** The first http(s) or magnet link in whatever was typed or pasted (share text like "Look! https://… wow" works). */
     fun extract(text: String): String? {
         val t = text.trim()
         if (t.isEmpty()) return null
-        com.shekh.bddm.data.extractUrl(t)?.let { return it }
+        extractUrlOrMagnet(t)?.let { return it }
         val bare = Regex("""^(?:www\.|m\.|vm\.|vt\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+/\S*""", RegexOption.IGNORE_CASE).find(t)?.value
         return bare?.let { "https://$it".takeIf { u -> siteOf(u) != null } }
     }

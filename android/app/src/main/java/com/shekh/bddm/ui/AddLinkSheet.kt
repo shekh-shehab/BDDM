@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shekh.bddm.browser.ThumbCache
 import com.shekh.bddm.data.LinkPaste
+import com.shekh.bddm.data.isMagnet
 import com.shekh.bddm.data.PendingDownload
 import com.shekh.bddm.data.YtDlp
 import kotlinx.coroutines.Dispatchers
@@ -115,8 +116,16 @@ fun AddLinkSheet(
                 },
             )
             if (state is LinkPaste.State.Idle) {
+                val hint = when {
+                    url != null && isMagnet(url) && onSendToPc != null ->
+                        "Magnet links download on your PC. Tap Send to PC."
+                    url != null && isMagnet(url) ->
+                        "Magnet links download on your PC. Pair your PC to send this link."
+                    else ->
+                        "Paste a file link, or a YouTube, TikTok, Instagram or Facebook video link to choose a quality."
+                }
                 Text(
-                    "Paste a file link, or a YouTube, TikTok, Instagram or Facebook video link to choose a quality.",
+                    hint,
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
                 )
             }

@@ -53,6 +53,16 @@ class LinkPasteTest {
         assertNull(LinkPaste.extract("example.org/page"))
     }
 
+    @Test fun extractsMagnetLinks() {
+        val m = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+        assertEquals(m, LinkPaste.extract(m))
+        assertEquals(m, LinkPaste.extract("  $m  "))
+        val withTracker = "magnet:?xt=urn:btih:abc&tr=https://tracker.example/announce"
+        assertEquals(withTracker, LinkPaste.extract(withTracker))
+        assertNull(LinkPaste.siteOf(m))
+        assertFalse(LinkPaste.isSupported(m))
+    }
+
     @Test fun parseInfoReadsTitleThumbDuration() {
         val i = YtDlp.parseInfo(youtubeJson, "https://youtu.be/x")
         assertEquals("Big Buck Bunny", i.title)
