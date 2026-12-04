@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"bddm/internal/tlsaia"
 )
 
 func firstNonEmpty(vals ...string) string {
@@ -170,17 +172,17 @@ type httpClient struct {
 }
 
 func newHTTPClient() *httpClient {
-	return &httpClient{c: &http.Client{
-		Timeout: 0,
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			MaxIdleConns:          32,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   20 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
-			ForceAttemptHTTP2:     true,
-		},
-	}}
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          32,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   20 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		ForceAttemptHTTP2:     true,
+	}
+	// Item 167: sites that send only their leaf certificate (no intermediate)
+	// are handled by fetching the missing intermediate (AIA), like browsers.
+	return &httpClient{c: &http.Client{Timeout: 0, Transport: tlsaia.Wrap(transport)}}
 }
 
 func parseHeaders(raw string) map[string]string {

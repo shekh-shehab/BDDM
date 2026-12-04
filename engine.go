@@ -29,6 +29,8 @@ import (
 
 	"golang.org/x/time/rate"
 	"time"
+
+	"bddm/internal/tlsaia"
 )
 
 const (
@@ -1737,7 +1739,9 @@ func newClient() *http.Client {
 		MaxConnsPerHost:     0,
 		MaxIdleConnsPerHost: 32,
 	}
-	return &http.Client{Transport: transport, CheckRedirect: checkRedirect}
+	// Item 167: sites that send only their leaf certificate (no intermediate)
+	// are handled by fetching the missing intermediate (AIA), like browsers.
+	return &http.Client{Transport: tlsaia.Wrap(transport), CheckRedirect: checkRedirect}
 }
 
 func newRequest(ctx context.Context, method, rawURL string, h reqHeaders) (*http.Request, error) {
