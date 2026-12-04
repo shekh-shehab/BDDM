@@ -66,6 +66,8 @@ fun DownloadListScreen(
             q && f
         }
     }
+    // Item 166: videos and regular files share one list, newest first by when they were added.
+    val merged = remember(videos, filtered) { mergeDownloadsByStarted(videos, filtered) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
@@ -128,38 +130,44 @@ fun DownloadListScreen(
                             LaterCard(item, onStart = { Downloads.startVideo(ctx, item, later = false) }, onRemove = { LaterStore.remove(item.url) })
                         }
                     }
-                    items(videos, key = { "video-" + it.id }) { v ->
-                        VideoJobCard(
-                            v,
-                            onCancel = {
-                                val i = android.content.Intent(ctx, com.shekh.bddm.service.DownloadService::class.java).apply {
-                                    action = com.shekh.bddm.service.DownloadService.ACTION_CANCEL
-                                    putExtra(com.shekh.bddm.service.DownloadService.EXTRA_JOB_ID, v.id)
-                                }
-                                androidx.core.content.ContextCompat.startForegroundService(ctx, i)
-                            },
-                            onRetry = {
-                                // Bug 152: same job and file name, so the partial download continues.
-                                if (v.outputName.isNotBlank() && VideoJobs.requeue(v.id)) {
-                                    Downloads.kick(ctx, v.title)
-                                } else {
-                                    VideoJobs.remove(v.id)
-                                    Downloads.startVideo(ctx, PendingDownload(v.url, v.title, kind = PendingDownload.Kind.Video, qualityId = v.format, referer = v.referer), later = false)
-                                }
-                            },
-                            onRemove = { VideoJobs.remove(v.id) },
-                            onOpenFile = { FileOpener.open(ctx, v.file) },
-                            onRename = { typed -> RenamedFiles.renameVideo(v, typed) },
-                        )
-                    }
-                    items(filtered, key = { it.id }) { job ->
-                        // Item 125: a finished file opens in its default app; details stay one tap away.
-                        JobCard(
-                            job,
-                            onClick = { if (job.status == "Done") FileOpener.open(ctx, finishedPath(job)) else onOpen(job) },
-                            onDetails = if (job.status == "Done") ({ onOpen(job) }) else null,
-                            onRename = if (job.status == "Done") ({ typed -> RenamedFiles.renameJob(job, java.io.File(finishedPath(job)), typed) }) else null,
-                        )
+                    items(merged, key = { it.listKey }) { row ->
+                        when (row) {
+                            is DownloadRow.Video -> {
+                                val v = row.job
+                                VideoJobCard(
+                                    v,
+                                    onCancel = {
+                                        val i = android.content.Intent(ctx, com.shekh.bddm.service.DownloadService::class.java).apply {
+                                            action = com.shekh.bddm.service.DownloadService.ACTION_CANCEL
+                                            putExtra(com.shekh.bddm.service.DownloadService.EXTRA_JOB_ID, v.id)
+                                        }
+                                        androidx.core.content.ContextCompat.startForegroundService(ctx, i)
+                                    },
+                                    onRetry = {
+                                        // Bug 152: same job and file name, so the partial download continues.
+                                        if (v.outputName.isNotBlank() && VideoJobs.requeue(v.id)) {
+                                            Downloads.kick(ctx, v.title)
+                                        } else {
+                                            VideoJobs.remove(v.id)
+                                            Downloads.startVideo(ctx, PendingDownload(v.url, v.title, kind = PendingDownload.Kind.Video, qualityId = v.format, referer = v.referer), later = false)
+                                        }
+                                    },
+                                    onRemove = { VideoJobs.remove(v.id) },
+                                    onOpenFile = { FileOpener.open(ctx, v.file) },
+                                    onRename = { typed -> RenamedFiles.renameVideo(v, typed) },
+                                )
+                            }
+                            is DownloadRow.File -> {
+                                val job = row.job
+                                // Item 125: a finished file opens in its default app; details stay one tap away.
+                                JobCard(
+                                    job,
+                                    onClick = { if (job.status == "Done") FileOpener.open(ctx, finishedPath(job)) else onOpen(job) },
+                                    onDetails = if (job.status == "Done") ({ onOpen(job) }) else null,
+                                    onRename = if (job.status == "Done") ({ typed -> RenamedFiles.renameJob(job, java.io.File(finishedPath(job)), typed) }) else null,
+                                )
+                            }
+                        }
                     }
                 }
             }
