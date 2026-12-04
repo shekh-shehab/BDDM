@@ -249,6 +249,13 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 view?.post { act.ui.onPopupCreated(child.id) }
                 return true
             }
+            // Item 169: let websites open the system file/photo picker for uploads.
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: android.webkit.ValueCallback<Array<android.net.Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean = act.fileChooser.show(filePathCallback, fileChooserParams)
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (current()) {
                     act.ui.setProgress(tabId, newProgress)

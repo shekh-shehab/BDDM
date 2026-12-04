@@ -76,6 +76,11 @@ class BrowserActivity : ComponentActivity() {
     @Volatile var addressEditing = false
     val tabViews = TabWebViews()
     val ui = BrowserUi()
+    /** Item 169: file/photo picker for website uploads (all tabs share it). */
+    val fileChooser = BrowserFileChooser()
+    private val fileChooserLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { result -> fileChooser.onResult(result.resultCode, result.data) }
     var customView: View? = null
     var customCallback: WebChromeClient.CustomViewCallback? = null
     @Volatile var trustedLoad = false
@@ -87,6 +92,7 @@ class BrowserActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         if (isExternalManagerHandoff(intent)) setTheme(com.shekh.bddm.R.style.Theme_BDDM_Handoff)
         super.onCreate(savedInstanceState)
+        fileChooser.launcher = fileChooserLauncher   // item 169
         if (redirectHandoffIfNeeded(intent, fromCreate = true)) return
         window.setFlags(
             android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -125,6 +131,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        fileChooser.cancelPending()   // item 169
         tabViews.clear()
         super.onDestroy()
     }
