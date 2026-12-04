@@ -166,5 +166,20 @@ eq("safe jpeg data", t.safeThumbnail("data:image/jpeg;base64,AAAA").startsWith("
 eq("reject javascript thumb", t.safeThumbnail("javascript:alert(1)"), "");
 eq("reject oversized thumb", t.safeThumbnail("data:image/jpeg;base64," + "A".repeat(600000)), "");
 
+
+// Item 140: dismissing the overlay for one video
+const st = t.newDismissedSet();
+eq("fresh store is empty", t.isOverlayDismissed(st, "v1", "https://yt.example/watch?v=a"), false);
+t.markOverlayDismissed(st, "v1", "https://yt.example/watch?v=a");
+eq("dismissed video stays hidden on rescan", t.isOverlayDismissed(st, "v1", "https://yt.example/watch?v=a"), true);
+eq("hash change is still the same page", t.isOverlayDismissed(st, "v1", "https://yt.example/watch?v=a#t=10"), true);
+eq("another video on the same page can still show the button", t.isOverlayDismissed(st, "v2", "https://yt.example/watch?v=a"), false);
+eq("new page shows the button again", t.isOverlayDismissed(st, "v1", "https://yt.example/watch?v=b"), false);
+t.markOverlayDismissed(st, "v1", "https://yt.example/watch?v=b");
+eq("dismissed on the new page", t.isOverlayDismissed(st, "v1", "https://yt.example/watch?v=b"), true);
+eq("previous page no longer carries the old hide", t.isOverlayDismissed(st, "v1", "https://yt.example/watch?v=a"), false);
+eq("empty id is not dismissed", t.isOverlayDismissed(st, "", "https://yt.example/watch?v=b"), false);
+eq("dismissPageKey drops the hash", t.dismissPageKey("https://yt.example/watch?v=a#foo"), "https://yt.example/watch?v=a");
+
 if (failed) { console.error(failed + " failed"); process.exit(1); }
 console.log("ok");

@@ -129,6 +129,37 @@
     return "";
   }
 
+  // Item 140: hide the overlay for one video until the page address changes.
+  // A hash-only change is still the same page. A new video id on the same
+  // page can show the button again.
+  function dismissPageKey(href) {
+    return String(href || "").split("#")[0];
+  }
+
+  function newDismissedSet() {
+    return { ids: Object.create(null), page: "" };
+  }
+
+  function syncDismissedPage(store, href) {
+    if (!store) return "";
+    const page = dismissPageKey(href);
+    if (store.page !== page) {
+      store.ids = Object.create(null);
+      store.page = page;
+    }
+    return page;
+  }
+
+  function markOverlayDismissed(store, id, href) {
+    syncDismissedPage(store, href);
+    if (id) store.ids[id] = true;
+  }
+
+  function isOverlayDismissed(store, id, href) {
+    syncDismissedPage(store, href);
+    return !!(id && store.ids && store.ids[id]);
+  }
+
   const api = {
     MIN_DURATION,
     MIN_WIDTH,
@@ -145,6 +176,10 @@
     isBlobOrMediaSrc,
     overlayClickTarget,
     safeThumbnail,
+    dismissPageKey,
+    newDismissedSet,
+    markOverlayDismissed,
+    isOverlayDismissed,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else {

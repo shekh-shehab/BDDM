@@ -16,8 +16,14 @@
   let hoverTimer = 0;
   let host = null;
   let btn = null;
+  let hideBtn = null;
   let raf = 0;
   let lastCss = "";
+  const dismissed = newDismissedSet();
+
+  function hrefNow() {
+    try { return location.href || ""; } catch (e) { return ""; }
+  }
 
   function uid(el) {
     if (!el.__bddmId) el.__bddmId = "v" + Math.random().toString(36).slice(2);
@@ -144,26 +150,43 @@
       const style = document.createElement("style");
       style.textContent = [
         ":host { all: initial; }",
-        "button { pointer-events: auto; position: absolute; top: 10px; right: 10px;",
-        "  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px;",
-        "  border: 0; border-radius: 6px; cursor: pointer; color: #fff; font: 600 12px/1 'Segoe UI', system-ui, sans-serif;",
+        ".bar { pointer-events: none; position: absolute; top: 10px; right: 10px;",
+        "  display: inline-flex; align-items: center; gap: 6px; }",
+        "button { pointer-events: auto; display: inline-flex; align-items: center;",
+        "  justify-content: center; border: 0; cursor: pointer; color: #fff;",
+        "  font: 600 12px/1 'Segoe UI', system-ui, sans-serif;",
         "  background: rgba(37, 99, 235, .94); box-shadow: 0 1px 4px rgba(0,0,0,.35);",
         "  letter-spacing: .01em; white-space: nowrap; }",
-        "button:hover { background: #1d4ed8; }",
+        "button.download { gap: 5px; height: 28px; padding: 0 9px; border-radius: 6px; }",
+        "button.hide { width: 22px; height: 22px; padding: 0; border-radius: 50%; flex: none; }",
+        "button.download:hover, button.hide:hover { background: #1d4ed8; }",
         "button:focus { outline: 2px solid #fff; outline-offset: 1px; }",
-        "svg { width: 14px; height: 14px; flex: none; }",
+        "button.download svg { width: 14px; height: 14px; flex: none; }",
+        "button.hide svg { width: 10px; height: 10px; flex: none; }",
       ].join("");
+      const bar = document.createElement("div");
+      bar.className = "bar";
       btn = document.createElement("button");
       btn.type = "button";
+      btn.className = "download";
       btn.setAttribute("aria-label", "Download with BDDM");
       btn.title = "Download with BDDM";
       btn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v8m0 0L5 7m3 3 3-3M3 13h10" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download with BDDM</span>';
+      hideBtn = document.createElement("button");
+      hideBtn.type = "button";
+      hideBtn.className = "hide";
+      hideBtn.setAttribute("aria-label", "Hide");
+      hideBtn.title = "Hide";
+      hideBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>';
       const stop = (e) => { e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); };
       for (const ev of ["pointerdown", "mousedown", "mouseup", "dblclick", "contextmenu"]) {
         btn.addEventListener(ev, stop, true);
+        hideBtn.addEventListener(ev, stop, true);
       }
       btn.addEventListener("click", (e) => { stop(e); onClick(); }, true);
-      shadow.append(style, btn);
+      hideBtn.addEventListener("click", (e) => { stop(e); onHide(); }, true);
+      bar.append(btn, hideBtn);
+      shadow.append(style, bar);
     }
     if (host.parentElement !== parent) parent.appendChild(host);
   }
@@ -203,7 +226,7 @@
     const described = [];
     for (const el of nodes) {
       const d = describe(el);
-      d.eligible = shouldShowButton(d);
+      d.eligible = shouldShowButton(d) && !isOverlayDismissed(dismissed, d.id, hrefNow());
       described.push(d);
     }
     const id = pickActiveVideo(described, { stickyId: stickyId });
@@ -217,6 +240,12 @@
   function schedule() {
     if (raf) return;
     raf = requestAnimationFrame(() => { raf = 0; try { scan(); } catch (e) { /* leave the page alone */ } });
+  }
+
+  function onHide() {
+    if (stickyId) markOverlayDismissed(dismissed, stickyId, hrefNow());
+    stickyId = "";
+    hideHost();
   }
 
   async function onClick() {

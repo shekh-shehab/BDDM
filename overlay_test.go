@@ -82,10 +82,20 @@ func TestOverlayWiredAndAutoOfferUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	osrc := string(oj)
-	for _, want := range []string{"Download with BDDM", "shouldShowButton", "pickActiveVideo", "fullscreen", "overlayDownload"} {
+	for _, want := range []string{
+		"Download with BDDM", "shouldShowButton", "pickActiveVideo", "fullscreen", "overlayDownload",
+		`title = "Hide"`, "onHide", "markOverlayDismissed", "isOverlayDismissed", "stopImmediatePropagation",
+	} {
 		if !strings.Contains(osrc, want) {
 			t.Errorf("overlay.js missing %q", want)
 		}
+	}
+	if !strings.Contains(osrc, `hideBtn.addEventListener("click"`) {
+		t.Error("overlay.js must wire the hide button click")
+	}
+	// Hide must not call the download handler.
+	if strings.Contains(osrc, `hideBtn.addEventListener("click", (e) => { stop(e); onClick(); }`) {
+		t.Error("the hide button must not start a download")
 	}
 	// The button must not create a new auto-popup path on YouTube/Facebook.
 	if strings.Contains(osrc, "maybeAutoOffer") {
