@@ -243,6 +243,8 @@ fun BrowserRoot(act: BrowserActivity) {
     val detected = detectedAll[tab.id].orEmpty()
     var probing by remember { mutableStateOf(false) }
     var pendingOpen by remember { mutableStateOf<OpenRequest?>(null) }
+    // Items 171 / 172: long-press menu for images and links.
+    var longPress by remember { mutableStateOf<LongPressTarget?>(null) }
     var showDetected by remember { mutableStateOf(false) }
     var showTabs by remember { mutableStateOf(false) }
     var incognitoSpace by remember { mutableStateOf(false) }
@@ -451,6 +453,7 @@ fun BrowserRoot(act: BrowserActivity) {
     act.ui.considerOpen = { fromId, u -> considerOpen(u, fromId) }
     act.ui.onDownload = { id -> closeDownloadPopup(id) }
     act.ui.onPopupCreated = { id -> showTab(id) }
+    act.ui.onLongPress = { t -> longPress = t }
     act.ui.onFullscreen = { fullscreenTick++ }
     var canGoBack by remember { mutableStateOf(false) }
     fun refreshCanGoBack() { canGoBack = act.webView?.canGoBack() == true }
@@ -805,6 +808,31 @@ fun BrowserRoot(act: BrowserActivity) {
                     }
                     ids.forEach { closeDownloadPopup(it) }
                 },
+            )
+        }
+        val lp = longPress
+        if (lp != null) {
+            fun copyText(u: String) {
+                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("link", u))
+                snack = "Link copied."
+            }
+            fun openTab(u: String) {
+                if (LongPressMenu.isBlob(u)) {
+                    snack = "This link can't be opened in a new tab."
+                    return
+                }
+                openInNewTab(u, fromTabId = lp.tabId)
+            }
+            LongPressSheet(
+                target = lp,
+                onDownloadImage = { u -> longPress = null; LongPressSupport.download(act, lp.tabId, u, image = true) },
+                onOpenImage = { u -> longPress = null; openTab(u) },
+                onCopyImage = { u -> longPress = null; copyText(u) },
+                onOpenLink = { u -> longPress = null; openTab(u) },
+                onCopyLink = { u -> longPress = null; copyText(u) },
+                onDownloadLink = { u -> longPress = null; LongPressSupport.download(act, lp.tabId, u, image = false) },
+                onDismiss = { longPress = null },
             )
         }
         val openReq = pendingOpen

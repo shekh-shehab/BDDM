@@ -75,6 +75,8 @@ class BrowserUi {
     var onPopupCreated: (childTabId: String) -> Unit = {}
     var onFullscreen: () -> Unit = {}
     var onHistoryChanged: () -> Unit = {}
+    /** Items 171 / 172: a long press landed on an image and/or a link. */
+    var onLongPress: (LongPressTarget) -> Unit = {}
     /** Item 124: page-load progress (0-100) of a tab. */
     var setProgress: (tabId: String, progress: Int) -> Unit = { _, _ -> }
 }
@@ -109,6 +111,8 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
         // Item 126: lets pull-to-refresh know when the page scrolls by itself.
         addJavascriptInterface(PullHooks.Bridge(), PullHooks.BRIDGE_NAME)
         val pullStart = PullHooks.install(this)
+        // Items 171 / 172: long-press menu for images and links.
+        LongPressSupport.attach(this, act, tabId)
         setDownloadListener { dUrl, dUa, disposition, mime, length ->
             if (dUrl.startsWith("blob:") || dUrl.startsWith("data:")) {
                 act.ui.snack("This file is created inside the page, so BDDM can't download it.")
