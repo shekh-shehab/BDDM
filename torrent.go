@@ -954,7 +954,8 @@ func (m *Manager) startTorrentLocked(j *Job) error {
 	applyTorrentMeta(j, info, m.settings)
 	j.tReady = true
 	applyTorrentWant(t, jobSkip(j))
-	j.seq = nil // a new torrent handle: pieces start at their file priority
+	j.seq = nil                    // a new torrent handle: pieces start at their file priority
+	j.tUpBase = j.Torrent.Uploaded // item 20: keep counting from the saved total
 	j.th = t
 	j.Interrupted = false
 	j.Error = ""
@@ -1140,11 +1141,26 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 		if reason == "pause" && (j.Status == StatusDownloading || j.Status == StatusSeeding) {
 			j.Status = StatusPaused
 		}
+		ratioDone := false
+		if reason == "ratio" && j.Status == StatusSeeding {
+			// Item 20: the share ratio limit was reached.
+			j.Status = StatusDone
+			j.Interrupted = false
+			j.stopReason = ""
+			ratioDone = true
+		}
 		j.clearPeerSearchMessage()
 		m.dirty = true
+		name := j.displayName()
+		if ratioDone {
+			m.saveHistoryLocked()
+		}
 		m.mu.Unlock()
 		if ch != nil {
 			close(ch)
+		}
+		if ratioDone && m.notify != nil {
+			m.notify("Seeding finished", name+" reached the share ratio limit and stopped seeding.")
 		}
 	}()
 
@@ -1213,7 +1229,9 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 				j.Size = length
 			}
 			if j.Torrent != nil {
-				j.Torrent.Uploaded = uploaded
+				// The library counts this run only; add what was
+				// uploaded before (item 20, kept across restarts).
+				j.Torrent.Uploaded = j.tUpBase + uploaded
 			}
 			j.liveMu.Lock()
 			j.speed = downSp
@@ -1233,6 +1251,7 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 				j.Status = StatusDownloading
 				j.Finished = time.Time{}
 			}
+			m.checkSeedRatioLocked(j)
 			searchPeers := j.updatePeerSearch(now, peers, j.Status == StatusDownloading, m.peerSearchInterval())
 			m.dirty = true
 			name := j.displayName()

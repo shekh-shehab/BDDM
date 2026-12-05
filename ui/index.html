@@ -371,7 +371,20 @@
       <div class="srow"><span>Regular downloads</span><div class="sctrl"><input id="limHTTP" type="range" min="0" max="10" step="1" value="10"><span id="limHTTPLbl" class="slbl">Unlimited</span></div></div>
       <div class="srow"><span>Torrent download</span><div class="sctrl"><input id="limTorDown" type="range" min="0" max="10" step="1" value="10"><span id="limTorDownLbl" class="slbl">Unlimited</span></div></div>
       <div class="srow"><span>Torrent upload</span><div class="sctrl"><input id="limTorUp" type="range" min="0" max="10" step="1" value="10"><span id="limTorUpLbl" class="slbl">Unlimited</span></div></div>
-      <div class="field check" style="margin-top:14px">
+      <div class="field" style="margin-top:14px">
+        <label for="setSeedRatio">Stop seeding at share ratio</label>
+        <select id="setSeedRatio">
+          <option value="0">Never (keep seeding while BDDM runs)</option>
+          <option value="0.5">0.5</option>
+          <option value="1">1.0</option>
+          <option value="1.5">1.5</option>
+          <option value="2">2.0</option>
+          <option value="3">3.0</option>
+          <option value="5">5.0</option>
+        </select>
+        <div class="hint">The share ratio is how much a torrent has uploaded divided by its size. When a seeding torrent reaches this ratio, it stops and shows as complete.</div>
+      </div>
+      <div class="field check">
         <input id="setLocalPeers" type="checkbox" checked><label for="setLocalPeers" style="margin:0">Find torrent peers on my local network</label>
       </div>
       <div class="hint" style="margin:-10px 0 16px">BDDM also looks for computers on the same Wi-Fi or LAN that share the same torrent, and downloads from them at full local speed. Private torrents never use this. A change applies the next time BDDM starts.</div>
@@ -817,8 +830,8 @@ function makeRow(j) {
   r._parts.hidden = true;
   const row2 = el("div", "row2");
   const stats = el("div", "stats");
-  r._size = el("span"); r._speed = el("span"); r._eta = el("span");
-  stats.append(r._size, r._speed, r._eta);
+  r._size = el("span"); r._speed = el("span"); r._eta = el("span"); r._ratio = el("span");
+  stats.append(r._size, r._speed, r._eta, r._ratio);
   row2.append(stats);
   r._msg = el("div", "msg");
   mid.append(row1, r._bar, r._seg, r._parts, row2, r._msg);
@@ -900,6 +913,10 @@ function updateRow(r, j) {
   else if (seeding) r._eta.textContent = "Seeding";
   else if (j.status === "Done") r._eta.textContent = "Finished " + fmtTime(j.finished);
   else r._eta.textContent = "";
+  // Item 20: uploaded amount and share ratio on torrent rows.
+  const showRatio = j.kind === "torrent" && (seeding || j.status === "Done" || (j.uploaded || 0) > 0);
+  r._ratio.textContent = showRatio ? "Uploaded " + fmtSize(j.uploaded || 0, true) + ", ratio " + (j.ratio || 0).toFixed(2) : "";
+  r._ratio.hidden = !showRatio;
   r._pause.hidden = !(j.status === "Downloading" || j.status === "Queued" || seeding);
   r._resume.hidden = !(j.status === "Paused" || (j.status === "Error" && !j.viewOnly && !handed));
   const showLimit = !j.viewOnly && j.status !== "Done" && (j.status === "Downloading" || j.status === "Queued" || j.status === "Paused" || j.status === "Error" || seeding);
@@ -1219,6 +1236,7 @@ async function loadSettings() {
   $("limTorUp").dispatchEvent(new Event("input"));
   $("setYield").checked = s.yieldToOther !== false;
   $("setLocalPeers").checked = s.localPeers !== false;
+  setSeedRatioSelect(s.seedRatio || 0);
   $("setNotify").checked = s.notifications;
   $("setAsk").checked = s.askCaptured;
   $("setCookies").value = s.cookiesBrowser || "";
@@ -1357,6 +1375,12 @@ $("browseDir").onclick = async () => {
     if (r.dir) $("setDir").value = r.dir;
   } catch (e) { toast("Folder picker", e.message, "bad"); }
 };
+function setSeedRatioSelect(r) {
+  const sel = $("setSeedRatio");
+  const v = String(r || 0);
+  if (![...sel.options].some((o) => o.value === v)) sel.append(new Option(Number(r).toFixed(2), v));
+  sel.value = v;
+}
 $("saveSettings").onclick = async () => {
   try {
     const s = await api("/api/settings", {
@@ -1367,6 +1391,7 @@ $("saveSettings").onclick = async () => {
       torrentUploadLimit: speedBPS($("limTorUp").value),
       yieldToOther: $("setYield").checked,
       localPeers: $("setLocalPeers").checked,
+      seedRatio: parseFloat($("setSeedRatio").value) || 0,
       askCaptured: $("setAsk").checked, cookiesBrowser: $("setCookies").value,
       startWithWindows: $("setAutostart").checked, resumeOnStart: $("setResume").checked,
       checkUpdates: $("setCheckUpdates").checked, theme: $("setTheme").value,

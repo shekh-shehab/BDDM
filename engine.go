@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -115,6 +116,10 @@ type Settings struct {
 	// Service Discovery (BEP 14, item 15). On by default. Private torrents
 	// never use it. Applies when the torrent engine starts.
 	LocalPeers bool `json:"localPeers"`
+	// SeedRatio: a torrent stops seeding once it has uploaded this many
+	// times the size of its files (item 20). 0 means keep seeding while
+	// BDDM runs (the default, as before).
+	SeedRatio float64 `json:"seedRatio"`
 	// LastTorrentDir is the folder last chosen in the Add torrent window.
 	// It is pre-filled the next time. If it is missing, the usual default
 	// download folder is used instead.
@@ -162,6 +167,7 @@ func (s *Settings) fix() {
 	s.HTTPDownloadLimit = clampLimit(s.HTTPDownloadLimit)
 	s.TorrentDownloadLimit = clampLimit(s.TorrentDownloadLimit)
 	s.TorrentUploadLimit = clampLimit(s.TorrentUploadLimit)
+	s.SeedRatio = fixSeedRatio(s.SeedRatio)
 	s.LastTorrentDir = strings.TrimSpace(s.LastTorrentDir)
 	if s.LastTorrentDir != "" && !filepath.IsAbs(s.LastTorrentDir) {
 		s.LastTorrentDir = ""
@@ -321,6 +327,7 @@ type Job struct {
 	tSource            string            // "magnet" or "file"
 	tFiles             []TorrentFileView // add window file list
 	seq                *seqState         // sequential download window (item 22)
+	tUpBase            int64             // uploaded before this run (item 20)
 }
 
 func (j *Job) setMessage(format string, args ...any) {
@@ -379,6 +386,7 @@ type JobView struct {
 	Files      int      `json:"files,omitempty"`      // torrent: number of files
 	Uploaded   int64    `json:"uploaded,omitempty"`   // torrent: bytes uploaded
 	Sequential bool     `json:"sequential,omitempty"` // torrent: download in order (item 22)
+	Ratio      float64  `json:"ratio,omitempty"`      // torrent: uploaded / size (item 20)
 	DlLimit    *int64   `json:"dlLimit,omitempty"`
 	UlLimit    *int64   `json:"ulLimit,omitempty"`
 }
@@ -450,6 +458,7 @@ func (j *Job) viewLocked() JobView {
 			v.Files = j.Torrent.Files
 			v.Uploaded = j.Torrent.Uploaded
 			v.Sequential = j.Torrent.Sequential
+			v.Ratio = math.Round(torrentRatio(j.Torrent.Uploaded, j.Size)*100) / 100
 		}
 		if (j.Status == StatusSeeding || j.Status == StatusDone) && j.Size > 0 {
 			v.Done = j.Size
