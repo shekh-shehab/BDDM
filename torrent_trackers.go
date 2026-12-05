@@ -246,6 +246,7 @@ func (m *Manager) TorrentTrackers(id string) ([]TorrentTrackerView, error) {
 		list = withUserTrackers(m.savedAnnounceListLocked(j), user)
 	}
 	loopback := m.tLoopback
+	lsd := m.tLSD
 	m.mu.Unlock()
 
 	running := th != nil && cl != nil
@@ -294,6 +295,7 @@ func (m *Manager) TorrentTrackers(id string) ([]TorrentTrackerView, error) {
 	}
 	other("dht", "DHT", !loopback)
 	other("pex", "Peer exchange (PEX)", !loopback)
+	other("lsd", "Local network", lsd)
 	return out, nil
 }
 

@@ -372,6 +372,10 @@
       <div class="srow"><span>Torrent download</span><div class="sctrl"><input id="limTorDown" type="range" min="0" max="10" step="1" value="10"><span id="limTorDownLbl" class="slbl">Unlimited</span></div></div>
       <div class="srow"><span>Torrent upload</span><div class="sctrl"><input id="limTorUp" type="range" min="0" max="10" step="1" value="10"><span id="limTorUpLbl" class="slbl">Unlimited</span></div></div>
       <div class="field check" style="margin-top:14px">
+        <input id="setLocalPeers" type="checkbox" checked><label for="setLocalPeers" style="margin:0">Find torrent peers on my local network</label>
+      </div>
+      <div class="hint" style="margin:-10px 0 16px">BDDM also looks for computers on the same Wi-Fi or LAN that share the same torrent, and downloads from them at full local speed. Private torrents never use this. A change applies the next time BDDM starts.</div>
+      <div class="field check">
         <input id="setYield" type="checkbox" checked><label for="setYield" style="margin:0">Slow down downloads while I use the internet</label>
       </div>
       <div class="hint" style="margin:-10px 0 16px">When you browse or another app uses the network, BDDM uses less bandwidth so the rest of the PC stays quick. It goes back to full speed when the other traffic stops.</div>
@@ -1214,6 +1218,7 @@ async function loadSettings() {
   $("limTorDown").dispatchEvent(new Event("input"));
   $("limTorUp").dispatchEvent(new Event("input"));
   $("setYield").checked = s.yieldToOther !== false;
+  $("setLocalPeers").checked = s.localPeers !== false;
   $("setNotify").checked = s.notifications;
   $("setAsk").checked = s.askCaptured;
   $("setCookies").value = s.cookiesBrowser || "";
@@ -1361,6 +1366,7 @@ $("saveSettings").onclick = async () => {
       torrentDownloadLimit: speedBPS($("limTorDown").value),
       torrentUploadLimit: speedBPS($("limTorUp").value),
       yieldToOther: $("setYield").checked,
+      localPeers: $("setLocalPeers").checked,
       askCaptured: $("setAsk").checked, cookiesBrowser: $("setCookies").value,
       startWithWindows: $("setAutostart").checked, resumeOnStart: $("setResume").checked,
       checkUpdates: $("setCheckUpdates").checked, theme: $("setTheme").value,

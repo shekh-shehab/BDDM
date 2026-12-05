@@ -415,8 +415,19 @@ func (m *Manager) newTorrentConfig() *torrent.ClientConfig {
 	if m.torUpLim != nil {
 		cfg.UploadRateLimiter = m.torUpLim
 	}
+	// Item 15: Local Service Discovery (BEP 14) finds peers with the same
+	// torrent on this Wi-Fi or LAN by multicast on 239.192.152.143:6771
+	// (and [ff15::efc0:988f]:6771). The library skips private torrents.
+	if m.settings.localPeersOn() {
+		cfg.LocalServiceDiscovery = &torrent.LocalServiceDiscoveryConfig{Ip6: !cfg.DisableIPv6}
+		m.tLSD = true
+	} else {
+		m.tLSD = false
+	}
 	if m.tLoopback || testTorrentLoopback {
 		m.tLoopback = true
+		cfg.LocalServiceDiscovery = nil
+		m.tLSD = false
 		cfg.ListenHost = func(string) string { return "127.0.0.1" }
 		cfg.ListenPort = 0
 		cfg.NoDHT = true
@@ -1284,3 +1295,6 @@ func torrentDataPath(j *Job) (dir, file string) {
 	}
 	return j.Dir, ""
 }
+
+// localPeersOn reports whether Local Service Discovery is wanted.
+func (s Settings) localPeersOn() bool { return s.LocalPeers }

@@ -111,6 +111,10 @@ type Settings struct {
 	// browser) use the network, then go back to full speed when they stop.
 	// On by default.
 	YieldToOther bool `json:"yieldToOther"`
+	// LocalPeers: find torrent peers on the same local network with Local
+	// Service Discovery (BEP 14, item 15). On by default. Private torrents
+	// never use it. Applies when the torrent engine starts.
+	LocalPeers bool `json:"localPeers"`
 	// LastTorrentDir is the folder last chosen in the Add torrent window.
 	// It is pre-filled the next time. If it is missing, the usual default
 	// download folder is used instead.
@@ -126,7 +130,7 @@ func defaultSettings() Settings {
 		dir = filepath.Join(home, "Downloads", "BDDM")
 	}
 	return Settings{DownloadDir: dir, Parts: defaultParts, MaxActive: defaultMaxActive, Notifications: true, AskCaptured: true,
-		Categories: defaultCategories(), ResumeOnStart: true, CheckUpdates: true, YieldToOther: true, Theme: themeSystem}
+		Categories: defaultCategories(), ResumeOnStart: true, CheckUpdates: true, YieldToOther: true, LocalPeers: true, Theme: themeSystem}
 }
 
 func (s *Settings) fix() {
@@ -511,6 +515,7 @@ type Manager struct {
 	ann          announcer               // toasts / notifications (groups.go)
 
 	tClient         torrentClient                // shared BitTorrent client (torrent.go)
+	tLSD            bool                         // the running client uses Local Service Discovery (item 15)
 	tLoopback       bool                         // tests: listen on 127.0.0.1 only, no DHT
 	peerSearchEvery time.Duration                // tests: override torrentPeerSearchInterval
 	tPieceComp      map[string]torrentPieceStore // open piece-completion stores, keyed by info hash
