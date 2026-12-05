@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torrent details</title>
+<link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
+<link rel="icon" type="image/png" sizes="128x128" href="icon.png">
+<link rel="stylesheet" href="theme.css">
+<script src="scheme.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header img { width: 24px; height: 24px; flex: none; border-radius: 6px; display: block; }
+  header .t { min-width: 0; }
+  header .h { font-weight: 600; font-size: 15px; }
+  header .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 540px; }
+  nav { display: flex; gap: 4px; padding: 8px 18px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+  nav button { font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px 8px; cursor: pointer; }
+  nav button.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  main { flex: 0 1 auto; min-height: 0; padding: 12px 18px; }
+  .panel { height: 340px; overflow: auto; }
+  .panel[hidden] { display: none; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
+  th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .3px; padding: 4px 6px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); }
+  td { padding: 5px 6px; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+  td.num, th.num { text-align: right; }
+  .ok { color: var(--text-success); }
+  .bad { color: var(--text-danger); }
+  .dim { color: var(--muted); }
+  .note { color: var(--muted); font-size: 12px; margin: 6px 0; }
+  textarea { width: 100%; height: 56px; resize: none; font: 12.5px/1.4 Consolas, "Segoe UI", monospace; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; outline: none; }
+  textarea:focus { border-color: var(--accent); }
+  .addrow { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
+  button.act { font: inherit; font-size: 13px; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+  button.act:hover { border-color: var(--hover-line); background: var(--hover-bg); }
+  button.act:disabled { opacity: .45; cursor: default; }
+  .err { color: var(--text-danger); font-size: 12.5px; min-height: 17px; }
+  footer { display: flex; gap: 8px; align-items: center; padding: 10px 18px; background: var(--panel); border-top: 1px solid var(--line); }
+  footer .spacer { flex: 1; }
+  footer button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <img src="icon-32.png" alt="" width="24" height="24">
+  <div class="t"><div class="h">Torrent details</div><div class="sub" id="sub">Loading...</div></div>
+</header>
+<nav id="tabs">
+  <button type="button" data-tab="trackers" class="on">Trackers</button>
+</nav>
+<main>
+  <section class="panel" id="tab-trackers">
+    <table>
+      <colgroup><col style="width:46%"><col style="width:20%"><col style="width:10%"><col style="width:24%"></colgroup>
+      <thead><tr><th>Tracker</th><th>Status</th><th class="num">Peers</th><th>Details</th></tr></thead>
+      <tbody id="trackers"></tbody>
+    </table>
+    <div class="addrow">
+      <textarea id="newTrackers" spellcheck="false" placeholder="Add trackers: paste one address per line (udp://, http://, https://)"></textarea>
+      <button type="button" class="act" id="addTrackers">Add</button>
+    </div>
+    <div class="err" id="trackErr"></div>
+  </section>
+</main>
+<footer>
+  <span class="note" id="foot"></span>
+  <div class="spacer"></div>
+  <button type="button" id="close">Close</button>
+</footer>
+<script src="fit.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const id = new URLSearchParams(location.search).get("id") || "";
+const enc = encodeURIComponent(id);
+let tab = "trackers";
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function cell(text, cls, title) { const td = el("td", cls, text); if (title) td.title = title; return td; }
+async function getJSON(path) {
+  const r = await fetch(path, { cache: "no-store" });
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok || v.ok === false) throw new Error(v.error || r.statusText);
+  return v;
+}
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok || v.ok === false) throw new Error(v.error || r.statusText);
+  return v;
+}
+
+function trackerName(t) {
+  return t.kind === "tracker" ? t.url : "[" + t.url + "]";
+}
+function renderTrackers(list) {
+  const body = $("trackers");
+  body.innerHTML = "";
+  list.forEach((t) => {
+    const tr = el("tr");
+    const st = t.status || "";
+    const cls = st === "Working" || st === "Connected" ? "ok" : st === "Not working" ? "bad" : "dim";
+    let details = t.message || "";
+    if (!details && t.next) details = "Next update in " + t.next;
+    if (!details && t.added) details = "Added by you";
+    tr.append(cell(trackerName(t), t.kind === "tracker" ? "" : "dim", t.url), cell(st, cls), cell(t.peers >= 0 ? String(t.peers) : "-", "num"), cell(details, "dim", details));
+    body.append(tr);
+  });
+}
+async function loadTrackers() {
+  const v = await getJSON("/api/torrent/" + enc + "/trackers");
+  renderTrackers(v.trackers || []);
+}
+async function loadHead() {
+  const r = await fetch("/api/jobs/" + enc, { cache: "no-store" });
+  if (!r.ok) { $("sub").textContent = "This torrent is no longer in the list."; return; }
+  const j = await r.json();
+  $("sub").textContent = j.name || "";
+  $("sub").title = j.name || "";
+}
+const loaders = { trackers: loadTrackers };
+async function refresh() {
+  try { await loadHead(); await loaders[tab](); }
+  catch (e) { $("foot").textContent = e.message; }
+}
+function show(name) {
+  tab = name;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.id !== "tab-" + name; });
+  refresh();
+}
+document.querySelectorAll("#tabs button").forEach((b) => { b.onclick = () => show(b.dataset.tab); });
+$("addTrackers").onclick = async () => {
+  $("trackErr").textContent = "";
+  $("addTrackers").disabled = true;
+  try {
+    const v = await post("/api/torrent/" + enc + "/trackers", { text: $("newTrackers").value });
+    $("newTrackers").value = "";
+    $("foot").textContent = v.added === 1 ? "1 tracker added." : v.added + " trackers added.";
+    await loadTrackers();
+  } catch (e) { $("trackErr").textContent = e.message; }
+  $("addTrackers").disabled = false;
+};
+$("close").onclick = () => window.close();
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.close(); });
+const scheme = new URLSearchParams(location.search).get("scheme");
+if (scheme === "dark" || scheme === "light") document.documentElement.dataset.scheme = scheme;
+show(new URLSearchParams(location.search).get("tab") || tab);
+refresh().then(() => { if (window.bddmFitWindow) bddmFitWindow(); });
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

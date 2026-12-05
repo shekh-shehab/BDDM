@@ -831,7 +831,10 @@ function makeRow(j) {
   r._down.title = "Move down in the queue";
   r._limit = el("button", "small", "Speed limit");
   r._limit.title = "Set a speed limit for this download only";
-  actions.append(r._first, r._up, r._down, r._pause, r._resume, r._limit, r._open, r._del);
+  r._details = el("button", "small", "Details");
+  r._details.title = "Trackers, files, peers and more for this torrent";
+  r._details.hidden = true;
+  actions.append(r._first, r._up, r._down, r._pause, r._resume, r._limit, r._details, r._open, r._del);
   r.append(r._ico, mid, actions);
   const move = (where) => api("/api/jobs/" + j.id + "/move", { where }).then(refresh).catch((e) => toast("Error", e.message, "bad"));
   r._first.onclick = () => move("first");
@@ -841,6 +844,7 @@ function makeRow(j) {
   r._pause.onclick = () => api("/api/jobs/" + j.id + "/pause", {}).then(refresh).catch((e) => toast("Error", e.message, "bad"));
   r._resume.onclick = () => api("/api/jobs/" + j.id + "/resume", {}).then(refresh).catch((e) => toast("Error", e.message, "bad"));
   r._open.onclick = () => api("/api/jobs/" + j.id + "/open", {}).catch((e) => toast("Could not open folder", e.message, "bad"));
+  r._details.onclick = () => api("/api/torrent/" + j.id + "/details", {}).catch((e) => toast("Could not open the details", e.message, "bad"));
   r._del.onclick = async () => {
     const also = r._kind === "torrent" ? "Also delete the files from disk" : "Also delete the file from disk";
     const a = await confirmBox("Delete download", "Remove \"" + r._name.textContent + "\" from the list?", "Delete", also);
@@ -896,6 +900,7 @@ function updateRow(r, j) {
   r._resume.hidden = !(j.status === "Paused" || (j.status === "Error" && !j.viewOnly && !handed));
   const showLimit = !j.viewOnly && j.status !== "Done" && (j.status === "Downloading" || j.status === "Queued" || j.status === "Paused" || j.status === "Error" || seeding);
   r._limit.hidden = !showLimit;
+  r._details.hidden = j.kind !== "torrent";
   r._limit.classList.toggle("limit", true);
   r._limit.classList.toggle("on", j.dlLimit != null || (j.kind === "torrent" && j.ulLimit != null));
   r._resume.textContent = j.status === "Error" ? "Retry" : "Resume";

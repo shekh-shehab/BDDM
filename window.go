@@ -159,6 +159,7 @@ func isPopupAppURL(u string) bool {
 	for _, page := range []string{
 		"/video.html", "/confirm.html", "/progress.html", "/complete.html",
 		"/error.html", "/drive.html", "/torrent.html", "/profile.html",
+		"/torrentinfo.html",
 	} {
 		if p == page || strings.HasSuffix(p, page) {
 			return true
@@ -182,6 +183,7 @@ func isPopupWindowTitle(t string) bool {
 		"Download Google file",
 		"Add torrent",
 		"Download profile media",
+		"Torrent details",
 	} {
 		if t == n || strings.HasPrefix(t, n+" ") || strings.HasPrefix(t, n+" -") {
 			return true

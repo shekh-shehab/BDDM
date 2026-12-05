@@ -125,3 +125,48 @@ func (s *server) handleTorrentStart(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleTorrentCancel(w http.ResponseWriter, r *http.Request) {
 	reply(w, s.m.CancelTorrent(r.PathValue("id")))
 }
+
+func (s *server) handleTorrentTrackers(w http.ResponseWriter, r *http.Request) {
+	list, err := s.m.TorrentTrackers(r.PathValue("id"))
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "trackers": list})
+}
+
+func (s *server) handleTorrentAddTrackers(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text string `json:"text"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
+	n, err := s.m.AddTorrentTrackers(r.PathValue("id"), body.Text)
+	if err != nil {
+		reply(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "added": n})
+}
+
+func (s *server) torrentDetailsWindow(id string) string {
+	return "http://127.0.0.1:" + s.port + "/torrentinfo.html?id=" + id
+}
+
+func (s *server) handleTorrentDetailsOpen(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.m.TorrentTrackers(id); err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	u := s.torrentDetailsWindow(id)
+	if err := openAppWindowSize(u, torrentDetailsWidth, torrentDetailsHeight); err != nil {
+		log.Printf("could not open the torrent details window: %v (open %s)", err, u)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "window": u})
+}
+
+// Size of the Torrent details window (CSS pixels); fit.js trims the height.
+const (
+	torrentDetailsWidth  = 620
+	torrentDetailsHeight = 560
+)

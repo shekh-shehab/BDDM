@@ -14,19 +14,20 @@ import (
 func TestWindowKindForURL(t *testing.T) {
 	base := "http://127.0.0.1:" + port
 	cases := map[string]string{
-		base:                         windowKindMain,
-		base + "/":                   windowKindMain,
-		base + "/?tab=settings":      windowKindPage,
-		base + "/?add=1":             windowKindPage,
-		base + "/tray.html":          windowKindTray,
-		base + "/video.html?id=1":    windowKindPopup,
-		base + "/confirm.html?id=1":  windowKindPopup,
-		base + "/progress.html?id=1": windowKindPopup,
-		base + "/complete.html?id=1": windowKindPopup,
-		base + "/error.html?id=1":    windowKindPopup,
-		base + "/drive.html?id=1":    windowKindPopup,
-		base + "/torrent.html?id=1":  windowKindPopup,
-		base + "/profile.html?id=1":  windowKindPopup,
+		base:                            windowKindMain,
+		base + "/":                      windowKindMain,
+		base + "/?tab=settings":         windowKindPage,
+		base + "/?add=1":                windowKindPage,
+		base + "/tray.html":             windowKindTray,
+		base + "/video.html?id=1":       windowKindPopup,
+		base + "/confirm.html?id=1":     windowKindPopup,
+		base + "/progress.html?id=1":    windowKindPopup,
+		base + "/complete.html?id=1":    windowKindPopup,
+		base + "/error.html?id=1":       windowKindPopup,
+		base + "/drive.html?id=1":       windowKindPopup,
+		base + "/torrent.html?id=1":     windowKindPopup,
+		base + "/torrentinfo.html?id=1": windowKindPopup,
+		base + "/profile.html?id=1":     windowKindPopup,
 	}
 	for u, want := range cases {
 		if got := windowKindForURL(u); got != want {
@@ -38,16 +39,17 @@ func TestWindowKindForURL(t *testing.T) {
 func TestWindowTitleForURL(t *testing.T) {
 	base := "http://127.0.0.1:" + port
 	cases := map[string]string{
-		base + "/":                   "BDDM - Download Manager",
-		base + "/tray.html":          "BDDM tray",
-		base + "/video.html?id=1":    "Download Video",
-		base + "/confirm.html?id=1":  "Download File Info",
-		base + "/progress.html?id=1": "Download progress",
-		base + "/complete.html?id=1": "Download complete",
-		base + "/error.html?id=1":    "Download failed",
-		base + "/drive.html?id=1":    "Download Google Drive folder",
-		base + "/torrent.html?id=1":  "Add torrent",
-		base + "/profile.html?id=1":  "Download profile media",
+		base + "/":                      "BDDM - Download Manager",
+		base + "/tray.html":             "BDDM tray",
+		base + "/video.html?id=1":       "Download Video",
+		base + "/confirm.html?id=1":     "Download File Info",
+		base + "/progress.html?id=1":    "Download progress",
+		base + "/complete.html?id=1":    "Download complete",
+		base + "/error.html?id=1":       "Download failed",
+		base + "/drive.html?id=1":       "Download Google Drive folder",
+		base + "/torrent.html?id=1":     "Add torrent",
+		base + "/torrentinfo.html?id=1": "Torrent details",
+		base + "/profile.html?id=1":     "Download profile media",
 	}
 	for u, want := range cases {
 		got := windowTitleForURL(u)

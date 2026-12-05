@@ -82,6 +82,8 @@ func windowTitleForURL(u string) string {
 		return "Add torrent"
 	case strings.HasSuffix(p, "/profile.html"):
 		return "Download profile media"
+	case strings.HasSuffix(p, "/torrentinfo.html"):
+		return "Torrent details"
 	}
 	return "BDDM - Download Manager"
 }

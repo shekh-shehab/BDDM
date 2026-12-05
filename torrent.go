@@ -55,6 +55,8 @@ type TorrentInfo struct {
 	Files    int    `json:"files,omitempty"`
 	Uploaded int64  `json:"uploaded,omitempty"`
 	Single   bool   `json:"single,omitempty"`
+	// Trackers the user added (item 16), used again after a restart.
+	Trackers []string `json:"trackers,omitempty"`
 }
 
 // TorrentFileView is one file inside a torrent, shown in the add window.
@@ -856,6 +858,9 @@ func (m *Manager) startTorrentLocked(j *Job) error {
 		return err
 	}
 	spec.Storage = store
+	if j.Torrent != nil {
+		spec.Trackers = withUserTrackers(spec.Trackers, j.Torrent.Trackers)
+	}
 	t, _, err := m.tClient.AddTorrentSpec(spec)
 	if err != nil {
 		return err

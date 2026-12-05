@@ -20,6 +20,7 @@ var bddmWindowTitles = []string{
 	"Download complete",
 	"Download failed",
 	"Download profile media",
+	"Torrent details",
 }
 
 // isBDDMUITitle reports whether title belongs to a BDDM app window.
