@@ -320,6 +320,7 @@ type Job struct {
 	tReady             bool              // add window: metadata is available
 	tSource            string            // "magnet" or "file"
 	tFiles             []TorrentFileView // add window file list
+	seq                *seqState         // sequential download window (item 22)
 }
 
 func (j *Job) setMessage(format string, args ...any) {
@@ -377,6 +378,7 @@ type JobView struct {
 	UpSpeed    float64  `json:"upSpeed,omitempty"`    // torrent: upload bytes/s
 	Files      int      `json:"files,omitempty"`      // torrent: number of files
 	Uploaded   int64    `json:"uploaded,omitempty"`   // torrent: bytes uploaded
+	Sequential bool     `json:"sequential,omitempty"` // torrent: download in order (item 22)
 	DlLimit    *int64   `json:"dlLimit,omitempty"`
 	UlLimit    *int64   `json:"ulLimit,omitempty"`
 }
@@ -447,6 +449,7 @@ func (j *Job) viewLocked() JobView {
 		if j.Torrent != nil {
 			v.Files = j.Torrent.Files
 			v.Uploaded = j.Torrent.Uploaded
+			v.Sequential = j.Torrent.Sequential
 		}
 		if (j.Status == StatusSeeding || j.Status == StatusDone) && j.Size > 0 {
 			v.Done = j.Size

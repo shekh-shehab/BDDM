@@ -60,6 +60,8 @@ type TorrentInfo struct {
 	// Skip: indexes of the files that are not downloaded (item 21). Empty
 	// means every file.
 	Skip []int `json:"skip,omitempty"`
+	// Sequential: download pieces in order (item 22).
+	Sequential bool `json:"sequential,omitempty"`
 }
 
 // TorrentFileView is one file inside a torrent, shown in the add window.
@@ -768,7 +770,8 @@ func (m *Manager) StartTorrent(id, dir string) (JobView, error) {
 
 // torrentStartOpts are the choices made in the Add torrent window.
 type torrentStartOpts struct {
-	Skip []int // files not to download (item 21)
+	Skip       []int // files not to download (item 21)
+	Sequential bool  // download in order (item 22)
 }
 
 // StartTorrentWith begins downloading a pending torrent into dir with the
@@ -821,6 +824,12 @@ func (m *Manager) StartTorrentWith(id, dir string, opts torrentStartOpts) (JobVi
 		if info != nil {
 			j.Size = wantedLength(info, skip)
 		}
+	}
+	if opts.Sequential {
+		if j.Torrent == nil {
+			j.Torrent = &TorrentInfo{}
+		}
+		j.Torrent.Sequential = true
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		m.mu.Unlock()
@@ -945,6 +954,7 @@ func (m *Manager) startTorrentLocked(j *Job) error {
 	applyTorrentMeta(j, info, m.settings)
 	j.tReady = true
 	applyTorrentWant(t, jobSkip(j))
+	j.seq = nil // a new torrent handle: pieces start at their file priority
 	j.th = t
 	j.Interrupted = false
 	j.Error = ""
@@ -959,6 +969,7 @@ func (m *Manager) startTorrentLocked(j *Job) error {
 		j.Status = StatusDownloading
 		j.done.Store(done)
 	}
+	m.updateSequentialLocked(j, t) // item 22: first requests already in order
 	ctx, cancel := context.WithCancel(context.Background())
 	j.cancel = cancel
 	j.finished = make(chan struct{})
@@ -1156,6 +1167,7 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 			if th != nil && th.Info() != nil {
 				st := th.Stats()
 				m.paceTorrent(j, th.BytesCompleted(), st.BytesWrittenData.Int64())
+				m.updateSequential(j, th) // keep the in-order window moving
 			}
 		case <-tick.C:
 			m.mu.Lock()

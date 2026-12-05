@@ -111,11 +111,12 @@ func (s *server) handleTorrentPending(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleTorrentStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Dir  string `json:"dir"`
-		Skip []int  `json:"skip"`
+		Dir        string `json:"dir"`
+		Skip       []int  `json:"skip"`
+		Sequential bool   `json:"sequential"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
-	job, err := s.m.StartTorrentWith(r.PathValue("id"), body.Dir, torrentStartOpts{Skip: body.Skip})
+	job, err := s.m.StartTorrentWith(r.PathValue("id"), body.Dir, torrentStartOpts{Skip: body.Skip, Sequential: body.Sequential})
 	if err != nil {
 		reply(w, err)
 		return
@@ -190,6 +191,22 @@ func (s *server) handleTorrentSetFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job, err := s.m.SetTorrentFiles(r.PathValue("id"), body.Skip)
+	if err != nil {
+		reply(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "job": job})
+}
+
+func (s *server) handleTorrentSequential(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		On bool `json:"on"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "Bad request"})
+		return
+	}
+	job, err := s.m.SetTorrentSequential(r.PathValue("id"), body.On)
 	if err != nil {
 		reply(w, err)
 		return

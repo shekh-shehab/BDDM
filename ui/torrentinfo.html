@@ -41,6 +41,8 @@
   .check { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; color: transparent; cursor: pointer; vertical-align: middle; }
   .check.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   tr.off td { color: var(--muted); }
+  .opt { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0; }
+  .opt input { margin: 0; accent-color: var(--accent); }
   .mini { display: inline-block; width: 52px; height: 5px; border-radius: 3px; background: var(--panel2); vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .mini > i { display: block; height: 100%; background: var(--accent); }
   footer { display: flex; gap: 8px; align-items: center; padding: 10px 18px; background: var(--panel); border-top: 1px solid var(--line); }
@@ -65,6 +67,7 @@
       <tbody id="files"></tbody>
     </table>
     <div class="note" id="filesNote"></div>
+    <label class="opt"><input type="checkbox" id="seq"> Download in order <span class="dim">(watch a video while it downloads)</span></label>
     <div class="err" id="filesErr"></div>
   </section>
   <section class="panel" id="tab-trackers">
@@ -91,6 +94,7 @@ const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get("id") || "";
 const enc = encodeURIComponent(id);
 let tab = "files";
+let job = {};
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function cell(text, cls, title) { const td = el("td", cls, text); if (title) td.title = title; return td; }
@@ -176,6 +180,8 @@ async function loadHead() {
   if (!r.ok) { $("sub").textContent = "This torrent is no longer in the list."; return; }
   const j = await r.json();
   $("sub").textContent = j.name || "";
+  if (document.activeElement !== $("seq")) $("seq").checked = !!j.sequential;
+  job = j;
   $("sub").title = j.name || "";
 }
 const loaders = { files: loadFiles, trackers: loadTrackers };
@@ -200,6 +206,11 @@ $("addTrackers").onclick = async () => {
     await loadTrackers();
   } catch (e) { $("trackErr").textContent = e.message; }
   $("addTrackers").disabled = false;
+};
+$("seq").onchange = async () => {
+  $("filesErr").textContent = "";
+  try { await post("/api/torrent/" + enc + "/sequential", { on: $("seq").checked }); }
+  catch (e) { $("filesErr").textContent = e.message; $("seq").checked = !$("seq").checked; }
 };
 $("close").onclick = () => window.close();
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.close(); });

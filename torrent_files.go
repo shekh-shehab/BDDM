@@ -181,6 +181,11 @@ func (m *Manager) SetTorrentFiles(id string, skip []int) (JobView, error) {
 	j.Size = wantedLength(info, skip)
 	if j.th != nil {
 		applyTorrentWant(j.th, skip)
+		if st := j.seq; st != nil {
+			st.mu.Lock()
+			st.order = nil // rebuilt for the new choice on the next tick
+			st.mu.Unlock()
+		}
 		done := torrentWantedDone(j.th, skip)
 		j.done.Store(done)
 		if j.Status == StatusSeeding && done < j.Size {
