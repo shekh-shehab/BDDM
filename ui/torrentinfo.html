@@ -38,6 +38,11 @@
   button.act:hover { border-color: var(--hover-line); background: var(--hover-bg); }
   button.act:disabled { opacity: .45; cursor: default; }
   .err { color: var(--text-danger); font-size: 12.5px; min-height: 17px; }
+  .check { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; color: transparent; cursor: pointer; vertical-align: middle; }
+  .check.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  tr.off td { color: var(--muted); }
+  .mini { display: inline-block; width: 52px; height: 5px; border-radius: 3px; background: var(--panel2); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .mini > i { display: block; height: 100%; background: var(--accent); }
   footer { display: flex; gap: 8px; align-items: center; padding: 10px 18px; background: var(--panel); border-top: 1px solid var(--line); }
   footer .spacer { flex: 1; }
   footer button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px; cursor: pointer; }
@@ -49,9 +54,19 @@
   <div class="t"><div class="h">Torrent details</div><div class="sub" id="sub">Loading...</div></div>
 </header>
 <nav id="tabs">
-  <button type="button" data-tab="trackers" class="on">Trackers</button>
+  <button type="button" data-tab="files">Files</button>
+  <button type="button" data-tab="trackers">Trackers</button>
 </nav>
 <main>
+  <section class="panel" id="tab-files" hidden>
+    <table>
+      <colgroup><col style="width:30px"><col><col style="width:84px"><col style="width:112px"></colgroup>
+      <thead><tr><th></th><th>File</th><th class="num">Size</th><th>Done</th></tr></thead>
+      <tbody id="files"></tbody>
+    </table>
+    <div class="note" id="filesNote"></div>
+    <div class="err" id="filesErr"></div>
+  </section>
   <section class="panel" id="tab-trackers">
     <table>
       <colgroup><col style="width:46%"><col style="width:20%"><col style="width:10%"><col style="width:24%"></colgroup>
@@ -75,7 +90,7 @@
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get("id") || "";
 const enc = encodeURIComponent(id);
-let tab = "trackers";
+let tab = "files";
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function cell(text, cls, title) { const td = el("td", cls, text); if (title) td.title = title; return td; }
@@ -92,6 +107,49 @@ async function post(path, body) {
   return v;
 }
 
+function fmtBytes(n) {
+  if (n == null || n < 0) return "-";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0, x = n;
+  while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; }
+  return (i === 0 ? x : x.toFixed(x >= 10 ? 1 : 2)) + " " + u[i];
+}
+let fileList = [];
+function renderFiles(list) {
+  fileList = list;
+  const body = $("files");
+  body.innerHTML = "";
+  let n = 0, size = 0;
+  list.forEach((f) => {
+    const tr = el("tr", f.selected ? "" : "off");
+    const ck = el("span", "check" + (f.selected ? " on" : ""), "\u2713");
+    ck.title = f.selected ? "Do not download this file" : "Download this file";
+    ck.onclick = () => toggleFile(f.index);
+    const c0 = el("td"); c0.append(ck);
+    const pct = f.size > 0 && f.done >= 0 ? Math.min(100, (f.done * 100) / f.size) : -1;
+    const c3 = el("td", "dim");
+    if (pct >= 0) {
+      const bar = el("span", "mini"); const fill = el("i"); fill.style.width = pct.toFixed(1) + "%"; bar.append(fill);
+      c3.append(bar, document.createTextNode(pct.toFixed(pct >= 100 || pct === 0 ? 0 : 1) + "%"));
+    } else c3.textContent = f.selected ? "-" : "Skipped";
+    tr.append(c0, cell(f.path, "", f.path), cell(fmtBytes(f.size), "num"), c3);
+    body.append(tr);
+    if (f.selected) { n++; size += f.size; }
+  });
+  $("filesNote").textContent = list.length ? n + " of " + list.length + (list.length === 1 ? " file" : " files") + " selected, " + fmtBytes(size) + ". Untick a file to stop downloading it." : "No files listed yet.";
+}
+async function loadFiles() {
+  const v = await getJSON("/api/torrent/" + enc + "/files");
+  renderFiles(v.files || []);
+}
+async function toggleFile(index) {
+  $("filesErr").textContent = "";
+  const skip = fileList.filter((f) => (f.index === index ? f.selected : !f.selected)).map((f) => f.index);
+  try {
+    await post("/api/torrent/" + enc + "/files", { skip });
+    await loadFiles();
+  } catch (e) { $("filesErr").textContent = e.message; }
+}
 function trackerName(t) {
   return t.kind === "tracker" ? t.url : "[" + t.url + "]";
 }
@@ -120,7 +178,7 @@ async function loadHead() {
   $("sub").textContent = j.name || "";
   $("sub").title = j.name || "";
 }
-const loaders = { trackers: loadTrackers };
+const loaders = { files: loadFiles, trackers: loadTrackers };
 async function refresh() {
   try { await loadHead(); await loaders[tab](); }
   catch (e) { $("foot").textContent = e.message; }

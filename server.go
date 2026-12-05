@@ -92,6 +92,8 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 	mux.HandleFunc("GET /api/torrent/{id}/trackers", s.handleTorrentTrackers)
 	mux.HandleFunc("POST /api/torrent/{id}/trackers", s.handleTorrentAddTrackers)
 	mux.HandleFunc("POST /api/torrent/{id}/details", s.handleTorrentDetailsOpen)
+	mux.HandleFunc("GET /api/torrent/{id}/files", s.handleTorrentFiles)
+	mux.HandleFunc("POST /api/torrent/{id}/files", s.handleTorrentSetFiles)
 
 	// Endpoints for the Chrome extension.
 	mux.HandleFunc("GET /ext/ping", func(w http.ResponseWriter, r *http.Request) {

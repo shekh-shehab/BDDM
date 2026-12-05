@@ -57,12 +57,18 @@ type TorrentInfo struct {
 	Single   bool   `json:"single,omitempty"`
 	// Trackers the user added (item 16), used again after a restart.
 	Trackers []string `json:"trackers,omitempty"`
+	// Skip: indexes of the files that are not downloaded (item 21). Empty
+	// means every file.
+	Skip []int `json:"skip,omitempty"`
 }
 
 // TorrentFileView is one file inside a torrent, shown in the add window.
 type TorrentFileView struct {
-	Path string `json:"path"`
-	Size int64  `json:"size"`
+	Index    int    `json:"index"`
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Selected bool   `json:"selected"`
+	Done     int64  `json:"done"` // bytes complete, -1 when not known
 }
 
 // TorrentPendingView is what the add-torrent window receives.
@@ -480,11 +486,12 @@ func applyTorrentMeta(j *Job, info *metainfo.Info, settings Settings) {
 	if n := sanitizeName(info.BestName()); n != "" {
 		j.Name = n
 	}
-	j.Size = info.TotalLength()
 	files := info.UpvertedFiles()
 	if j.Torrent == nil {
 		j.Torrent = &TorrentInfo{}
 	}
+	// Item 21: the size is what will be downloaded (the chosen files).
+	j.Size = wantedLength(info, j.Torrent.Skip)
 	j.Torrent.Files = len(files)
 	j.Torrent.Single = !info.IsDir()
 	if j.Dir == "" {
@@ -498,8 +505,8 @@ func torrentFileViews(info *metainfo.Info) []TorrentFileView {
 		return nil
 	}
 	out := []TorrentFileView{}
-	for _, f := range info.UpvertedFiles() {
-		out = append(out, TorrentFileView{Path: f.DisplayPath(info), Size: f.Length})
+	for i, f := range info.UpvertedFiles() {
+		out = append(out, TorrentFileView{Index: i, Path: f.DisplayPath(info), Size: f.Length, Selected: true, Done: -1})
 	}
 	return out
 }
@@ -756,6 +763,17 @@ func (m *Manager) CancelTorrent(id string) error {
 
 // StartTorrent begins downloading every file of a pending torrent into dir.
 func (m *Manager) StartTorrent(id, dir string) (JobView, error) {
+	return m.StartTorrentWith(id, dir, torrentStartOpts{})
+}
+
+// torrentStartOpts are the choices made in the Add torrent window.
+type torrentStartOpts struct {
+	Skip []int // files not to download (item 21)
+}
+
+// StartTorrentWith begins downloading a pending torrent into dir with the
+// choices from the Add torrent window.
+func (m *Manager) StartTorrentWith(id, dir string, opts torrentStartOpts) (JobView, error) {
 	m.mu.Lock()
 	j := m.findLocked(id)
 	if j == nil || j.Kind != kindTorrent {
@@ -782,6 +800,27 @@ func (m *Manager) StartTorrent(id, dir string) (JobView, error) {
 	if dir == "" {
 		single := j.Torrent != nil && j.Torrent.Single
 		dir = m.settings.torrentSaveDir(j.Name, single)
+	}
+	if len(opts.Skip) > 0 {
+		info := m.torrentInfoLocked(j)
+		n := 0
+		if info != nil {
+			n = len(info.UpvertedFiles())
+		} else {
+			n = len(j.tFiles)
+		}
+		skip, err := normalizeSkip(opts.Skip, n)
+		if err != nil {
+			m.mu.Unlock()
+			return JobView{}, err
+		}
+		if j.Torrent == nil {
+			j.Torrent = &TorrentInfo{}
+		}
+		j.Torrent.Skip = skip
+		if info != nil {
+			j.Size = wantedLength(info, skip)
+		}
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		m.mu.Unlock()
@@ -905,12 +944,12 @@ func (m *Manager) startTorrentLocked(j *Job) error {
 	}
 	applyTorrentMeta(j, info, m.settings)
 	j.tReady = true
-	t.DownloadAll()
+	applyTorrentWant(t, jobSkip(j))
 	j.th = t
 	j.Interrupted = false
 	j.Error = ""
 	j.stopReason = ""
-	if j.Size > 0 && t.BytesCompleted() >= j.Size {
+	if done := torrentWantedDone(t, jobSkip(j)); j.Size > 0 && done >= j.Size {
 		j.Status = StatusSeeding
 		j.done.Store(j.Size)
 		if j.Finished.IsZero() {
@@ -918,7 +957,7 @@ func (m *Manager) startTorrentLocked(j *Job) error {
 		}
 	} else {
 		j.Status = StatusDownloading
-		j.done.Store(t.BytesCompleted())
+		j.done.Store(done)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j.cancel = cancel
@@ -1129,7 +1168,10 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 			if th.Info() == nil {
 				continue
 			}
-			done := th.BytesCompleted()
+			m.mu.Lock()
+			skip := jobSkip(j)
+			m.mu.Unlock()
+			done := torrentWantedDone(th, skip)
 			st := th.Stats()
 			uploaded := st.BytesWrittenData.Int64()
 			peers := st.ActivePeers
@@ -1155,7 +1197,7 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 				return
 			}
 			j.done.Store(done)
-			if length := th.Length(); length > 0 {
+			if length := wantedLength(th.Info(), jobSkip(j)); length > 0 {
 				j.Size = length
 			}
 			if j.Torrent != nil {
