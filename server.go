@@ -92,6 +92,7 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 	mux.HandleFunc("GET /api/torrent/{id}/trackers", s.handleTorrentTrackers)
 	mux.HandleFunc("POST /api/torrent/{id}/trackers", s.handleTorrentAddTrackers)
 	mux.HandleFunc("POST /api/torrent/{id}/details", s.handleTorrentDetailsOpen)
+	mux.HandleFunc("GET /api/torrent/{id}/details", s.handleTorrentDetails)
 	mux.HandleFunc("GET /api/torrent/{id}/files", s.handleTorrentFiles)
 	mux.HandleFunc("POST /api/torrent/{id}/files", s.handleTorrentSetFiles)
 	mux.HandleFunc("POST /api/torrent/{id}/sequential", s.handleTorrentSequential)

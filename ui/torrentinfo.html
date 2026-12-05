@@ -45,6 +45,17 @@
   .opt input { margin: 0; accent-color: var(--accent); }
   .mini { display: inline-block; width: 52px; height: 5px; border-radius: 3px; background: var(--panel2); vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .mini > i { display: block; height: 100%; background: var(--accent); }
+  dl.kv { display: grid; grid-template-columns: 112px 1fr 112px 1fr; gap: 5px 10px; margin: 2px 0 12px; font-size: 12.5px; }
+  dl.kv dt { color: var(--muted); }
+  dl.kv dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  dl.kv dd.wide { grid-column: span 3; }
+  .bigbar { height: 8px; border-radius: 4px; background: var(--panel2); overflow: hidden; margin: 4px 0 12px; }
+  .bigbar > i { display: block; height: 100%; background: var(--accent); }
+  .sect { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .3px; margin: 4px 0 6px; display: flex; justify-content: space-between; }
+  .sect span { text-transform: none; font-weight: 400; letter-spacing: 0; }
+  canvas#pieces { width: 100%; height: 64px; display: block; border-radius: 6px; background: var(--panel2); }
+  .legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
   footer { display: flex; gap: 8px; align-items: center; padding: 10px 18px; background: var(--panel); border-top: 1px solid var(--line); }
   footer .spacer { flex: 1; }
   footer button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px; cursor: pointer; }
@@ -56,10 +67,36 @@
   <div class="t"><div class="h">Torrent details</div><div class="sub" id="sub">Loading...</div></div>
 </header>
 <nav id="tabs">
+  <button type="button" data-tab="overview">Overview</button>
+  <button type="button" data-tab="peers">Peers</button>
   <button type="button" data-tab="files">Files</button>
   <button type="button" data-tab="trackers">Trackers</button>
 </nav>
 <main>
+  <section class="panel" id="tab-overview" hidden>
+    <div class="sect">Progress <span id="ovPct"></span></div>
+    <div class="bigbar"><i id="ovBar" style="width:0"></i></div>
+    <dl class="kv">
+      <dt>Status</dt><dd id="ovStatus">-</dd><dt>Size</dt><dd id="ovSize">-</dd>
+      <dt>Downloaded</dt><dd id="ovDone">-</dd><dt>Time left</dt><dd id="ovEta">-</dd>
+      <dt>Download speed</dt><dd id="ovDown">-</dd><dt>Upload speed</dt><dd id="ovUp">-</dd>
+      <dt>Uploaded</dt><dd id="ovUploaded">-</dd><dt>Share ratio</dt><dd id="ovRatio">-</dd>
+      <dt>Peers</dt><dd id="ovPeers">-</dd><dt>Order</dt><dd id="ovSeq">-</dd>
+      <dt>Saved in</dt><dd class="wide" id="ovDir">-</dd>
+      <dt>Info hash</dt><dd class="wide" id="ovHash">-</dd>
+    </dl>
+    <div class="sect">Pieces <span id="ovPieces"></span></div>
+    <canvas id="pieces" width="584" height="64"></canvas>
+    <div class="legend"><span><i style="background:var(--accent)"></i>Done</span><span><i style="background:var(--accent);opacity:.45"></i>Partly done</span><span><i style="background:var(--line)"></i>Missing</span><span><i style="background:transparent;border:1px dashed var(--line)"></i>Not wanted</span></div>
+  </section>
+  <section class="panel" id="tab-peers" hidden>
+    <table>
+      <colgroup><col style="width:27%"><col style="width:19%"><col style="width:15%"><col style="width:11%"><col style="width:14%"><col style="width:14%"></colgroup>
+      <thead><tr><th>Address</th><th>Client</th><th>Found by</th><th class="num">Has</th><th class="num">Down</th><th class="num">Up</th></tr></thead>
+      <tbody id="peers"></tbody>
+    </table>
+    <div class="note" id="peersNote"></div>
+  </section>
   <section class="panel" id="tab-files" hidden>
     <table>
       <colgroup><col style="width:30px"><col><col style="width:84px"><col style="width:112px"></colgroup>
@@ -93,7 +130,7 @@
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get("id") || "";
 const enc = encodeURIComponent(id);
-let tab = "files";
+let tab = "overview";
 let job = {};
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -184,7 +221,72 @@ async function loadHead() {
   job = j;
   $("sub").title = j.name || "";
 }
-const loaders = { files: loadFiles, trackers: loadTrackers };
+function fmtSpeed(b) { return b > 0 ? fmtBytes(b) + "/s" : "0 B/s"; }
+function fmtEta(s) {
+  if (s == null || s < 0) return "-";
+  if (s < 60) return s + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min " + (s % 60) + " s";
+  return Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
+}
+const statusWords = { Downloading: "Downloading", Seeding: "Seeding", Queued: "Waiting in the queue", Paused: "Paused", Done: "Finished", Error: "Error" };
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function drawPieces(cells) {
+  const cv = $("pieces"), ctx = cv.getContext("2d");
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!cells || !cells.length) return;
+  const accent = cssVar("--accent") || "#3b82f6", line = cssVar("--line") || "#ccc";
+  const cols = Math.min(cells.length, 100), rows = Math.ceil(cells.length / cols);
+  const cw = w / cols, ch = h / rows;
+  cells.forEach((c, i) => {
+    const x = (i % cols) * cw, y = Math.floor(i / cols) * ch;
+    if (c < 0) { ctx.globalAlpha = 1; ctx.strokeStyle = line; ctx.setLineDash([2, 2]); ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2); ctx.setLineDash([]); return; }
+    ctx.fillStyle = line; ctx.globalAlpha = 1; ctx.fillRect(x + .5, y + .5, cw - 1, ch - 1);
+    if (c > 0) { ctx.fillStyle = accent; ctx.globalAlpha = c >= 1 ? 1 : .25 + .4 * c; ctx.fillRect(x + .5, y + .5, cw - 1, ch - 1); }
+  });
+  ctx.globalAlpha = 1;
+}
+async function loadDetails() {
+  return (await getJSON("/api/torrent/" + enc + "/details")).details || {};
+}
+async function loadOverview() {
+  const d = await loadDetails();
+  const j = d.job || {};
+  const pct = j.size > 0 ? Math.min(100, (j.done * 100) / j.size) : 0;
+  $("ovPct").textContent = pct.toFixed(pct >= 100 ? 0 : 1) + "%";
+  $("ovBar").style.width = pct.toFixed(1) + "%";
+  $("ovStatus").textContent = statusWords[j.status] || j.status || "-";
+  $("ovSize").textContent = j.size > 0 ? fmtBytes(j.size) + (j.files > 1 ? " (" + j.files + " files)" : "") : "-";
+  $("ovDone").textContent = fmtBytes(j.done || 0);
+  $("ovEta").textContent = j.status === "Downloading" ? fmtEta(j.eta) : "-";
+  const running = j.status === "Downloading" || j.status === "Seeding";
+  $("ovDown").textContent = running ? fmtSpeed(j.speed) : "-";
+  $("ovUp").textContent = running ? fmtSpeed(j.upSpeed) : "-";
+  $("ovUploaded").textContent = fmtBytes(j.uploaded || 0);
+  $("ovRatio").textContent = (j.ratio || 0).toFixed(2);
+  $("ovPeers").textContent = running ? String(j.peers || 0) : "-";
+  $("ovSeq").textContent = j.sequential ? "In order (for video)" : "Rarest pieces first";
+  $("ovDir").textContent = j.dir || "-"; $("ovDir").title = j.dir || "";
+  $("ovHash").textContent = d.infoHash || "-";
+  if (d.pieces > 0) {
+    $("ovPieces").textContent = d.running ? d.piecesDone + " of " + d.pieces + " pieces, " + fmtBytes(d.pieceLength) + " each" : d.pieces + " pieces, " + fmtBytes(d.pieceLength) + " each. Start the torrent to see which are done.";
+  } else $("ovPieces").textContent = "Waiting for the torrent's details.";
+  drawPieces(d.cells);
+}
+async function loadPeers() {
+  const d = await loadDetails();
+  const body = $("peers");
+  body.innerHTML = "";
+  (d.peers || []).forEach((p) => {
+    const tr = el("tr");
+    const has = p.progress >= 0 ? Math.round(p.progress * 100) + "%" : "-";
+    tr.append(cell(p.addr, "", p.addr), cell(p.client || "-", "dim", p.client), cell(p.source, "dim"), cell(has, "num"), cell(p.downSpeed > 0 ? fmtSpeed(p.downSpeed) : "-", "num"), cell(p.upSpeed > 0 ? fmtSpeed(p.upSpeed) : "-", "num"));
+    body.append(tr);
+  });
+  const n = (d.peers || []).length;
+  $("peersNote").textContent = !d.running ? "The torrent is not running, so there are no peers." : n === 0 ? "Looking for peers..." : n === 1 ? "1 peer connected." : n + " peers connected.";
+}
+const loaders = { overview: loadOverview, peers: loadPeers, files: loadFiles, trackers: loadTrackers };
 async function refresh() {
   try { await loadHead(); await loaders[tab](); }
   catch (e) { $("foot").textContent = e.message; }

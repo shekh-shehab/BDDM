@@ -541,6 +541,8 @@ type Manager struct {
 	tLoopback       bool                         // tests: listen on 127.0.0.1 only, no DHT
 	peerSearchEvery time.Duration                // tests: override torrentPeerSearchInterval
 	tPieceComp      map[string]torrentPieceStore // open piece-completion stores, keyed by info hash
+	tPeerMu         sync.Mutex                   // guards tPeerSeen (item 23)
+	tPeerSeen       map[string]peerSample        // last byte counts per torrent peer, for speeds
 
 	// Speed limits (speedlimit.go).
 	httpLim      *tokenBucket

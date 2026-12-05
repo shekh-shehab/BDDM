@@ -502,6 +502,21 @@ func TestTorrentUIScreenshot(t *testing.T) {
 		t.Fatalf("screenshot missing or tiny: %v", err)
 	}
 	t.Logf("wrote %s (%d bytes); large torrent at %d%%", out, mustSize(out), int(largeView.Done*100/largeView.Size))
+	// Torrent details window (item 23), one shot per tab and theme.
+	if dir := os.Getenv("BDDM_SHOT_DIR"); dir != "" {
+		for _, tab := range []string{"overview", "peers", "files", "trackers"} {
+			for _, scheme := range []string{"light", "dark"} {
+				p := filepath.Join(dir, "details-"+tab+"-"+scheme+".png")
+				u := "http://127.0.0.1:" + port + "/torrentinfo.html?id=" + largeID + "&tab=" + tab + "&scheme=" + scheme
+				cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+					"--virtual-time-budget=2500", "--window-size=620,560", "--screenshot="+p, u)
+				cmd.Env = append(os.Environ(), "DBUS_SESSION_BUS_ADDRESS=")
+				if b, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("chrome screenshot: %v\n%s", err, b)
+				}
+			}
+		}
+	}
 }
 
 func mustSize(p string) int64 {

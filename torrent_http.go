@@ -213,3 +213,13 @@ func (s *server) handleTorrentSequential(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "job": job})
 }
+
+// GET /api/torrent/{id}/details: overview, piece map and peers (item 23).
+func (s *server) handleTorrentDetails(w http.ResponseWriter, r *http.Request) {
+	d, err := s.m.TorrentDetails(r.PathValue("id"))
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "details": d})
+}
