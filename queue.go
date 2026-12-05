@@ -51,6 +51,9 @@ func (m *Manager) Move(id, where string) error {
 		return errors.New("Only waiting (queued) downloads can be moved.")
 	}
 	q := m.queuedLocked()
+	if j.Kind == kindTorrent {
+		q = m.queuedTorrentsLocked() // torrents have their own queue (item 17)
+	}
 	pos := -1
 	for i, x := range q {
 		if x == j {

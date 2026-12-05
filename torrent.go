@@ -838,9 +838,11 @@ func (m *Manager) StartTorrentWith(id, dir string, opts torrentStartOpts) (JobVi
 	j.Dir = dir
 	m.settings.LastTorrentDir = dir
 	j.Error = ""
-	if err := m.startTorrentLocked(j); err != nil {
-		j.Status = StatusError
-		j.Error = err.Error()
+	// Item 17: start now if a place is free, otherwise wait in the queue.
+	j.Status = StatusQueued
+	m.scheduleTorrentsLocked()
+	if j.Status == StatusError {
+		err := errors.New(j.Error)
 		m.saveHistoryLocked()
 		m.mu.Unlock()
 		m.saveSettings()
@@ -865,14 +867,23 @@ func (m *Manager) restoreTorrentsLocked() {
 		if j.Status == StatusPaused && !j.Interrupted {
 			continue
 		}
-		if j.Status == StatusDownloading || j.Status == StatusQueued || j.Status == StatusSeeding || j.Interrupted {
+		if j.th != nil {
+			continue
+		}
+		if j.Status == StatusSeeding || ((j.Status == StatusPaused || j.Status == StatusDownloading) && torrentLooksComplete(j)) {
+			// Seeding does not take a place in the queue (item 17).
 			if err := m.startTorrentLocked(j); err != nil {
 				j.Status = StatusError
 				j.Error = err.Error()
 				log.Printf("[%s] could not restore torrent: %v", j.displayName(), err)
 			}
+			continue
+		}
+		if j.Status == StatusDownloading || j.Status == StatusQueued || j.Interrupted {
+			j.Status = StatusQueued // started below, in queue order
 		}
 	}
+	m.scheduleTorrentsLocked()
 }
 
 func (m *Manager) startTorrentLocked(j *Job) error {
@@ -1152,6 +1163,7 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 		j.clearPeerSearchMessage()
 		m.dirty = true
 		name := j.displayName()
+		m.scheduleTorrentsLocked() // a place may be free now (item 17)
 		if ratioDone {
 			m.saveHistoryLocked()
 		}
@@ -1241,6 +1253,7 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 			becameSeed := false
 			if j.Size > 0 && done >= j.Size && j.Status == StatusDownloading {
 				j.Status = StatusSeeding
+				m.scheduleTorrentsLocked() // seeding frees a place in the queue (item 17)
 				if j.Finished.IsZero() {
 					j.Finished = time.Now()
 					becameSeed = true

@@ -120,6 +120,9 @@ type Settings struct {
 	// times the size of its files (item 20). 0 means keep seeding while
 	// BDDM runs (the default, as before).
 	SeedRatio float64 `json:"seedRatio"`
+	// MaxTorrents: how many torrents download at the same time (item 17,
+	// 1-10). The others wait in the queue. Seeding does not count.
+	MaxTorrents int `json:"maxTorrents"`
 	// LastTorrentDir is the folder last chosen in the Add torrent window.
 	// It is pre-filled the next time. If it is missing, the usual default
 	// download folder is used instead.
@@ -135,7 +138,7 @@ func defaultSettings() Settings {
 		dir = filepath.Join(home, "Downloads", "BDDM")
 	}
 	return Settings{DownloadDir: dir, Parts: defaultParts, MaxActive: defaultMaxActive, Notifications: true, AskCaptured: true,
-		Categories: defaultCategories(), ResumeOnStart: true, CheckUpdates: true, YieldToOther: true, LocalPeers: true, Theme: themeSystem}
+		Categories: defaultCategories(), ResumeOnStart: true, CheckUpdates: true, YieldToOther: true, LocalPeers: true, MaxTorrents: defaultMaxTorrents, Theme: themeSystem}
 }
 
 func (s *Settings) fix() {
@@ -168,6 +171,12 @@ func (s *Settings) fix() {
 	s.TorrentDownloadLimit = clampLimit(s.TorrentDownloadLimit)
 	s.TorrentUploadLimit = clampLimit(s.TorrentUploadLimit)
 	s.SeedRatio = fixSeedRatio(s.SeedRatio)
+	if s.MaxTorrents < 1 {
+		s.MaxTorrents = defaultMaxTorrents
+	}
+	if s.MaxTorrents > 10 {
+		s.MaxTorrents = 10
+	}
 	s.LastTorrentDir = strings.TrimSpace(s.LastTorrentDir)
 	if s.LastTorrentDir != "" && !filepath.IsAbs(s.LastTorrentDir) {
 		s.LastTorrentDir = ""
@@ -528,6 +537,7 @@ type Manager struct {
 
 	tClient         torrentClient                // shared BitTorrent client (torrent.go)
 	tLSD            bool                         // the running client uses Local Service Discovery (item 15)
+	tScheduling     bool                         // scheduleTorrentsLocked is running (item 17)
 	tLoopback       bool                         // tests: listen on 127.0.0.1 only, no DHT
 	peerSearchEvery time.Duration                // tests: override torrentPeerSearchInterval
 	tPieceComp      map[string]torrentPieceStore // open piece-completion stores, keyed by info hash
@@ -590,10 +600,8 @@ func NewManager(configDir string, notify func(title, body string)) (*Manager, er
 			}
 			if j.Kind == kindTorrent {
 				// User-paused stays paused. Downloading and seeding torrents
-				// are started again after the history is loaded.
-				if j.Status == StatusQueued {
-					j.Status = StatusDownloading
-				}
+				// are started again after the history is loaded; queued ones
+				// wait for a place (restoreTorrentsLocked, item 17).
 				j.done.Store(j.Done)
 				m.jobs = append(m.jobs, j)
 				continue
@@ -819,12 +827,20 @@ func (m *Manager) List() []JobView {
 	for _, j := range m.queuedLocked() {
 		pos[j] = len(pos) + 1
 	}
+	// Torrents have their own queue (item 17).
+	tpos := map[*Job]int{}
+	for _, j := range m.queuedTorrentsLocked() {
+		tpos[j] = len(tpos) + 1
+	}
 	out := []JobView{}
 	for i := len(m.jobs) - 1; i >= 0; i-- {
 		if !m.jobs[i].Removed && m.jobs[i].Status != StatusPending {
 			v := m.jobs[i].viewLocked()
 			if p := pos[m.jobs[i]]; p > 0 {
 				v.QueuePos, v.QueueLen = p, len(pos)
+			}
+			if p := tpos[m.jobs[i]]; p > 0 {
+				v.QueuePos, v.QueueLen = p, len(tpos)
 			}
 			out = append(out, v)
 		}
@@ -986,7 +1002,7 @@ func (m *Manager) Resume(id string) error {
 		j.HandedBack = false
 		j.Removed = false
 		if j.Kind == kindTorrent {
-			if err := m.startTorrentLocked(j); err != nil {
+			if err := m.queueTorrentLocked(j); err != nil {
 				j.Status = StatusError
 				j.Error = err.Error()
 				m.saveHistoryLocked()
@@ -1119,6 +1135,7 @@ func (m *Manager) scheduleLocked() {
 	if m.closing {
 		return
 	}
+	m.scheduleTorrentsLocked() // torrents have their own limit (item 17)
 	// Google Drive files have their own limit (driveRate: 4 at a time, fewer
 	// while Google asks to slow down); other downloads use the setting.
 	active, activeDrive := 0, 0

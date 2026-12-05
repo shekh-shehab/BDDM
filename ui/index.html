@@ -372,6 +372,11 @@
       <div class="srow"><span>Torrent download</span><div class="sctrl"><input id="limTorDown" type="range" min="0" max="10" step="1" value="10"><span id="limTorDownLbl" class="slbl">Unlimited</span></div></div>
       <div class="srow"><span>Torrent upload</span><div class="sctrl"><input id="limTorUp" type="range" min="0" max="10" step="1" value="10"><span id="limTorUpLbl" class="slbl">Unlimited</span></div></div>
       <div class="field" style="margin-top:14px">
+        <label for="setMaxTorrents">Torrents downloading at the same time</label>
+        <input id="setMaxTorrents" type="number" min="1" max="10">
+        <div class="hint">Extra torrents wait in the queue (1-10) and start by themselves when a place is free. Seeding torrents do not take a place.</div>
+      </div>
+      <div class="field">
         <label for="setSeedRatio">Stop seeding at share ratio</label>
         <select id="setSeedRatio">
           <option value="0">Never (keep seeding while BDDM runs)</option>
@@ -1237,6 +1242,7 @@ async function loadSettings() {
   $("setYield").checked = s.yieldToOther !== false;
   $("setLocalPeers").checked = s.localPeers !== false;
   setSeedRatioSelect(s.seedRatio || 0);
+  $("setMaxTorrents").value = s.maxTorrents || 3;
   $("setNotify").checked = s.notifications;
   $("setAsk").checked = s.askCaptured;
   $("setCookies").value = s.cookiesBrowser || "";
@@ -1392,11 +1398,13 @@ $("saveSettings").onclick = async () => {
       yieldToOther: $("setYield").checked,
       localPeers: $("setLocalPeers").checked,
       seedRatio: parseFloat($("setSeedRatio").value) || 0,
+      maxTorrents: parseInt($("setMaxTorrents").value, 10) || 3,
       askCaptured: $("setAsk").checked, cookiesBrowser: $("setCookies").value,
       startWithWindows: $("setAutostart").checked, resumeOnStart: $("setResume").checked,
       checkUpdates: $("setCheckUpdates").checked, theme: $("setTheme").value,
     });
     $("setDir").value = s.downloadDir; $("setParts").value = s.parts; $("setActive").value = s.maxActive;
+    $("setMaxTorrents").value = s.maxTorrents;
     $("limHTTP").value = speedIndex(s.httpDownloadLimit);
     $("limTorDown").value = speedIndex(s.torrentDownloadLimit);
     $("limTorUp").value = speedIndex(s.torrentUploadLimit);
