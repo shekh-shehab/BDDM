@@ -14,7 +14,6 @@ func TestIconFilesHaveAlphaAndSizes(t *testing.T) {
 		size int
 	}{
 		{"assets/icon.png", 1024},
-		{"assets/icon-symbol.png", 1024},
 		{"ui/icon.png", 128},
 		{"ui/icon-32.png", 32},
 		{"extension/icons/icon16.png", 16},

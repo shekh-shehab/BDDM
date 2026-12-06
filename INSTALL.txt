@@ -1,4 +1,4 @@
-BDDM 1.5.9 - installing on a Windows computer
+BDDM 1.6.1 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,8 +92,13 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.0
+3. What is new in 1.6.1
 -----------------------
+Cleaner app icon: the BDDM text is gone from the icon, and the shield
+and arrow are bigger.
+
+3b. What was new in 1.6.0
+-------------------------
 Torrents grew up. Open a torrent's Details (the new button on its row)
 to see everything about it, and choose more before and during the
 download:

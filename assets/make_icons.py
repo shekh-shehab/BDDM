@@ -3,9 +3,9 @@
 
 Crops tightly to the rounded square, makes the outside corners transparent,
 and writes:
-  - assets/icon.png              full icon with "BDDM" text (1024)
-  - assets/icon-symbol.png       shield and symbols only (1024)
+  - assets/icon.png              master icon, shield and symbols only (1024)
   - sized PNGs under assets/generated/
+  - android/.../mipmap-*/ic_launcher.png
   - installer/BDDM.ico           multi-size Windows icon
   - ui/icon.png, ui/icon-32.png  app window / header
   - extension/icons/icon{16,32,48,128}.png
@@ -146,65 +146,74 @@ def body_color(full: Image.Image, text_y: int) -> tuple[int, int, int]:
     return tuple(int(x) for x in med)
 
 
+def bg_gradient(full: Image.Image) -> tuple[float, float, np.ndarray]:
+    """Fit the icon's quiet background (a slight vertical gradient) per channel."""
+    a = np.array(full).astype(np.float32)
+    h = a.shape[0]
+    ys = np.arange(80, h - 80)
+    strip = np.median(a[80 : h - 80, 100:130, :3], axis=1)  # left margin, no shield
+    coef = np.stack([np.polyfit(ys, strip[:, c], 1) for c in range(3)])
+    return coef  # type: ignore[return-value]
+
+
+def grad_at(coef: np.ndarray, y: np.ndarray) -> np.ndarray:
+    return np.stack([coef[c, 0] * y + coef[c, 1] for c in range(3)], axis=-1)
+
+
+# Region of the full icon that holds the shield and its glow (above the wordmark).
+SHIELD_BOX = (120, 30, 905, 782)
+SYMBOL_FILL = 0.86  # shield height as a share of the icon height
+
+
 def make_symbol(full: Image.Image) -> Image.Image:
-    """Rounded square with the shield/symbols only, scaled up to fill it."""
-    a = np.array(full)
-    h, w, _ = a.shape
-    ty = text_top(full)
-    fill = body_color(full, ty)
-    rgb = a[:, :, :3].astype(int)
-    alpha = a[:, :, 3]
-    # The shield and its blue glow sit well above the wordmark.
-    cutoff = max(0, ty - 16)
-    blue = (
-        (rgb[:, :, 2] > 70)
-        & (rgb[:, :, 2] > rgb[:, :, 0] + 8)
-        & (alpha > 128)
-        & (np.arange(h)[:, None] < cutoff)
-    )
-    # Also keep the lighter faces of the arrow / magnet / file.
-    bright = (rgb.mean(axis=2) > 70) & (alpha > 128) & (np.arange(h)[:, None] < cutoff)
-    content = blue | bright
-    ys, xs = np.where(content)
-    if len(xs) == 0:
-        raise SystemExit("could not find the shield in the icon")
-    # A little padding so the glow is not clipped, but never into the letters.
-    pad = int(round(0.03 * w))
-    x0, x1 = max(0, int(xs.min()) - pad), min(w, int(xs.max()) + 1 + pad)
-    y1s = max(0, int(ys.min()) - pad)
-    y2s = min(cutoff, int(ys.max()) + 1 + pad)
-    shield = full.crop((x0, y1s, x1, y2s))
+    """Rounded square with only the shield and symbols, enlarged to fill it.
 
-    # Background: the same rounded square, filled with the body colour.
-    bg = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    body = Image.new("RGBA", (w, h), fill + (255,))
-    bg.paste(body, (0, 0), Image.fromarray(alpha, "L"))
+    The artwork comes from the shield area of the original icon, so the
+    wordmark is never part of the result. The original background is a faint
+    vertical gradient; it is subtracted from the crop and re-added on a fresh
+    gradient so no rectangle edge shows after the shield is moved and scaled.
+    """
+    w, h = full.size
+    coef = bg_gradient(full)
+    x0, y0, x1, y1 = SHIELD_BOX
+    src = np.array(full).astype(np.float32)
+    crop = src[y0:y1, x0:x1, :3]
+    cy = np.arange(y0, y1, dtype=np.float32)
+    resid = crop - grad_at(coef, cy)[:, None, :]
+    # Fade the last rows so any glow of the wordmark below can never leak in.
+    fade = np.ones(y1 - y0, dtype=np.float32)
+    n = 30
+    fade[-n:] = np.linspace(1, 0, n)
+    resid *= fade[:, None, None]
 
-    # Scale the shield so it fills the square, with a modest inset.
-    inset = int(round(0.09 * w))
-    box = w - 2 * inset
-    sw, sh = shield.size
-    scale = min(box / sw, box / sh)
-    nw, nh = max(1, int(round(sw * scale))), max(1, int(round(sh * scale)))
-    shield = shield.resize((nw, nh), Image.Resampling.LANCZOS)
-    # Feather the crop edges so the original subtle background does not
-    # show up as a rectangle on the flat fill.
-    feather = max(4, int(round(min(nw, nh) * 0.10)))
-    mask = Image.new("L", (nw, nh), 255)
-    mpx = np.array(mask)
-    for i in range(feather):
-        v = int(round(255 * (i + 1) / (feather + 1)))
-        mpx[i, :] = np.minimum(mpx[i, :], v)
-        mpx[nh - 1 - i, :] = np.minimum(mpx[nh - 1 - i, :], v)
-        mpx[:, i] = np.minimum(mpx[:, i], v)
-        mpx[:, nw - 1 - i] = np.minimum(mpx[:, nw - 1 - i], v)
-    sh_a = np.array(shield)
-    sh_a[:, :, 3] = (sh_a[:, :, 3].astype(np.uint16) * mpx.astype(np.uint16) // 255).astype(np.uint8)
-    shield = Image.fromarray(sh_a, "RGBA")
-    px = (w - nw) // 2
-    py = (h - nh) // 2
-    bg.paste(shield, (px, py), shield)
-    return bg
+    # Shield outline bounds (bright blue edge) inside the crop to size it.
+    blue = (crop[:, :, 2] > 140) & (crop[:, :, 2] > crop[:, :, 0] + 40)
+    ys, xs = np.where(blue)
+    sx0, sx1, sy0, sy1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    scale = SYMBOL_FILL * h / (sy1 - sy0)
+    cw, ch = x1 - x0, y1 - y0
+    nw, nh = int(round(cw * scale)), int(round(ch * scale))
+    # Scale each channel residual (signed) with LANCZOS via 16-bit-ish float images.
+    chans = []
+    for c in range(3):
+        im = Image.fromarray(np.ascontiguousarray(resid[:, :, c], dtype=np.float32))
+        chans.append(np.array(im.resize((nw, nh), Image.Resampling.LANCZOS)))
+    scaled = np.stack(chans, axis=-1)
+
+    # Place so the shield outline is centred horizontally, and vertically.
+    cx_src = (sx0 + sx1) / 2 * scale
+    cy_src = (sy0 + sy1) / 2 * scale
+    px = int(round(w / 2 - cx_src))
+    py = int(round(h / 2 - cy_src))
+    canvas = np.zeros((h, w, 3), dtype=np.float32)
+    # Paste (clipped to the canvas).
+    dx0, dy0 = max(px, 0), max(py, 0)
+    dx1, dy1 = min(px + nw, w), min(py + nh, h)
+    canvas[dy0:dy1, dx0:dx1] = scaled[dy0 - py : dy1 - py, dx0 - px : dx1 - px]
+    base = grad_at(coef, np.arange(h, dtype=np.float32))[:, None, :]
+    rgb = np.clip(base + canvas, 0, 255).astype(np.uint8)
+    alpha = np.array(full)[:, :, 3]
+    return Image.fromarray(np.dstack([rgb, alpha]), "RGBA")
 
 
 def save_ico(path: Path, images: list[Image.Image]) -> None:
@@ -271,60 +280,41 @@ def main() -> int:
         print("missing source artwork:", SRC, file=sys.stderr)
         return 1
     src = Image.open(SRC).convert("RGB")
-    full = make_full(src)
-    symbol = make_symbol(full)
-
-    full_1024 = resize(full, 1024)
-    symbol_1024 = resize(symbol, 1024)
+    # The original artwork (with the wordmark) is only used to cut out the
+    # shield. Every shipped icon is the symbol-only design.
+    master = make_symbol(resize(make_full(src), 1024))
     (ROOT / "assets").mkdir(exist_ok=True)
-    full_1024.save(ROOT / "assets" / "icon.png", format="PNG")
-    symbol_1024.save(ROOT / "assets" / "icon-symbol.png", format="PNG")
+    master.save(ROOT / "assets" / "icon.png", format="PNG")
 
+    sizes = (256, 128, 96, 64, 48, 32, 24, 16)
+    sized = {n: resize(master, n) for n in sizes}
     gen = ROOT / "assets" / "generated"
     gen.mkdir(exist_ok=True)
-    full_sizes = (256, 128, 96, 64)
-    symbol_sizes = (48, 32, 24, 16)
-    sized: dict[int, Image.Image] = {}
-    for n in full_sizes:
-        sized[n] = resize(full_1024, n)
-        sized[n].save(gen / f"icon-full-{n}.png")
-    for n in symbol_sizes:
-        sized[n] = resize(symbol_1024, n)
-        sized[n].save(gen / f"icon-symbol-{n}.png")
+    for n in sizes:
+        sized[n].save(gen / f"icon-{n}.png")
 
-    ico_images = [sized[n] for n in (256, 128, 96, 64, 48, 32, 24, 16)]
-    save_ico(ROOT / "installer" / "BDDM.ico", ico_images)
+    save_ico(ROOT / "installer" / "BDDM.ico", [sized[n] for n in sizes])
 
-    # UI: a large full icon for the window/About, and a 32px symbol for the header.
     (ROOT / "ui").mkdir(exist_ok=True)
     sized[128].save(ROOT / "ui" / "icon.png")
     sized[32].save(ROOT / "ui" / "icon-32.png")
 
-    # Extension: symbol at 16/32/48 (text would be unreadable), full icon at 128.
     ext = ROOT / "extension" / "icons"
     ext.mkdir(parents=True, exist_ok=True)
-    sized[16].save(ext / "icon16.png")
-    sized[32].save(ext / "icon32.png")
-    sized[48].save(ext / "icon48.png")
-    sized[128].save(ext / "icon128.png")
+    for n in (16, 32, 48, 128):
+        sized[n].save(ext / f"icon{n}.png")
 
-    # Previews at the repo root for review.
-    pairs = [
-        ("256 full", sized[256]),
-        ("128 full", sized[128]),
-        ("96 full", sized[96]),
-        ("64 full", sized[64]),
-        ("48 symbol", sized[48]),
-        ("32 symbol", sized[32]),
-        ("24 symbol", sized[24]),
-        ("16 symbol", sized[16]),
-    ]
+    # Android launcher icons (legacy mipmaps, same rounded-square artwork).
+    res = ROOT / "android" / "app" / "src" / "main" / "res"
+    for d, n in (("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):
+        resize(master, n).save(res / f"mipmap-{d}" / "ic_launcher.png")
+
+    # Previews at the repo root for review (not committed).
+    pairs = [(f"{n}", sized[n]) for n in sizes]
     for name, im in pairs:
-        slug = name.replace(" ", "-")
-        # Icon on a mid grey so both the dark body and transparent corners show.
         canvas = Image.new("RGBA", (im.size[0] + 16, im.size[1] + 16), (160, 160, 165, 255))
         canvas.paste(im, (8, 8), im)
-        canvas.save(ROOT / f"icon-preview-{slug}.png")
+        canvas.save(ROOT / f"icon-preview-{name}.png")
     contact_sheet(pairs, ROOT / "icon-preview-sheet-light.png", (245, 245, 247))
     contact_sheet(pairs, ROOT / "icon-preview-sheet-dark.png", (32, 33, 36))
     print("wrote icons and previews")
