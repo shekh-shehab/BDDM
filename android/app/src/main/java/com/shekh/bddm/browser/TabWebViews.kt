@@ -277,15 +277,10 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (icon != null) TabThumbs.saveFavicon(act, tabId, icon)
             }
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                act.customView = view
-                act.customCallback = callback
-                act.ui.onFullscreen()
+                act.showCustomView(view, callback)
             }
             override fun onHideCustomView() {
-                act.customView = null
-                act.customCallback?.onCustomViewHidden()
-                act.customCallback = null
-                act.ui.onFullscreen()
+                act.hideCustomView(notifyWebView = false)
             }
             override fun onPermissionRequest(request: PermissionRequest?) {
                 val req = request ?: return

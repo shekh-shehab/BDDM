@@ -83,6 +83,8 @@ class BrowserActivity : ComponentActivity() {
     ) { result -> fileChooser.onResult(result.resultCode, result.data) }
     var customView: View? = null
     var customCallback: WebChromeClient.CustomViewCallback? = null
+    /** Item 174: orientation to restore when leaving video fullscreen. */
+    private var orientationBeforeFullscreen: Int? = null
     @Volatile var trustedLoad = false
     /** Item 149: bumped on every launcher tap so the screen can focus the address bar. */
     var newTabTick by mutableStateOf(0)
@@ -215,6 +217,55 @@ class BrowserActivity : ComponentActivity() {
             }
         }
         return out
+    }
+
+    // Item 174: WebChromeClient.onShowCustomView — landscape + immersive, no phone rotation needed.
+    fun showCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?) {
+        val already = customView != null
+        val decision = FullscreenOrientation.enter(requestedOrientation, orientationBeforeFullscreen, already)
+        orientationBeforeFullscreen = decision.savedOrientation
+        customView = view
+        customCallback = callback
+        requestedOrientation = decision.requestedOrientation
+        applyImmersive(decision.immersive)
+        ui.onFullscreen()
+    }
+
+    /**
+     * Leave video fullscreen and restore the previous orientation.
+     * [notifyWebView] is true when the user pressed Back (so the page is told
+     * to exit), and false when the page itself called onHideCustomView.
+     */
+    fun hideCustomView(notifyWebView: Boolean = false) {
+        if (customView == null && customCallback == null && orientationBeforeFullscreen == null) return
+        val cb = customCallback
+        val decision = FullscreenOrientation.exit(orientationBeforeFullscreen)
+        customView = null
+        customCallback = null
+        orientationBeforeFullscreen = null
+        requestedOrientation = decision.requestedOrientation
+        applyImmersive(decision.immersive)
+        ui.onFullscreen()
+        if (notifyWebView) cb?.onCustomViewHidden()
+    }
+
+    private fun applyImmersive(on: Boolean) {
+        val bars = androidx.core.view.WindowInsetsCompat.Type.systemBars()
+        val controller = androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+        if (on) {
+            controller.hide(bars)
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            controller.show(bars)
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && customView != null) applyImmersive(true)
     }
 
 }
@@ -452,10 +503,7 @@ fun BrowserRoot(act: BrowserActivity) {
     LaunchedEffect(tab.id, address, idx, fullscreenTick) { refreshCanGoBack() }
 
     fun exitFullscreen() {
-        act.customCallback?.onCustomViewHidden()
-        act.customView = null
-        act.customCallback = null
-        fullscreenTick++
+        act.hideCustomView(notifyWebView = true)
     }
 
     fun dismissOverlays(): Boolean {
