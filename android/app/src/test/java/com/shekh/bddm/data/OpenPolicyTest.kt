@@ -45,4 +45,28 @@ class OpenPolicyTest {
         assertEquals("https://x/BDDM-Android-1.6.2-arm64-v8a.apk", OpenPolicy.pickApkUrl(o, listOf("arm64-v8a", "armeabi-v7a", "armeabi")))
         assertNull(OpenPolicy.pickApkUrl(o, listOf("armeabi-v7a", "armeabi")))
     }
+
+    @Test
+    fun item176OpensWithoutAskingUnlessBlocked() {
+        assertTrue(OpenPolicy.shouldOpenInNewTab(
+            "https://news.example.com/page", "news.example.com", "other.com", OpenPolicy.ASK))
+        assertTrue(OpenPolicy.shouldOpenInNewTab(
+            "https://news.example.com/page", "news.example.com", "other.com", OpenPolicy.ALLOW))
+        assertFalse(OpenPolicy.shouldOpenInNewTab(
+            "https://news.example.com/page", "news.example.com", "other.com", OpenPolicy.BLOCK))
+        // Unknown or empty policy is treated like ASK: open, don't prompt.
+        assertTrue(OpenPolicy.shouldOpenInNewTab(
+            "https://news.example.com/page", "news.example.com", "other.com", ""))
+        assertTrue(OpenPolicy.shouldOpenInNewTab(
+            "https://news.example.com/page", "news.example.com", "other.com", "maybe"))
+    }
+
+    @Test
+    fun item176StillOpensSameSiteAndBlankSource() {
+        assertTrue(OpenPolicy.shouldOpenInNewTab(
+            "https://www.youtube.com/watch", "youtube.com", "m.youtube.com", OpenPolicy.BLOCK))
+        assertTrue(OpenPolicy.shouldOpenInNewTab("", "", "other.com", OpenPolicy.BLOCK))
+        assertTrue(OpenPolicy.shouldOpenInNewTab("about:blank", "example.com", "other.com", OpenPolicy.BLOCK))
+        assertFalse(OpenPolicy.shouldOpenInNewTab("https://a.com/", "a.com", null, OpenPolicy.ASK))
+    }
 }

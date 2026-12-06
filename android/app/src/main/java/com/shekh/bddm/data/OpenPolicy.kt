@@ -44,6 +44,18 @@ object OpenPolicy {
         return parse(json)[key] ?: ASK
     }
 
+    /**
+     * Item 176: never ask. Open the other site in a new tab unless the source
+     * host has a saved BLOCK policy. Same-site and blank/about source pages
+     * also open (they never used the prompt).
+     */
+    fun shouldOpenInNewTab(fromUrl: String, fromHost: String?, toHost: String?, policy: String): Boolean {
+        if (toHost == null) return false
+        if (fromHost.isNullOrBlank() || fromUrl.isBlank() || fromUrl.startsWith("about:")) return true
+        if (sameSite(fromHost, toHost)) return true
+        return policy != BLOCK
+    }
+
     /** Pick the APK URL that matches the device ABI from a CheckUpdate JSON object. */
     fun pickApkUrl(o: JSONObject, abis: List<String>): String? {
         val arm64 = o.optString("apkArm64")

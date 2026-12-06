@@ -242,7 +242,6 @@ fun BrowserRoot(act: BrowserActivity) {
     val detectedAll by MediaDetector.all.collectAsState()
     val detected = detectedAll[tab.id].orEmpty()
     var probing by remember { mutableStateOf(false) }
-    var pendingOpen by remember { mutableStateOf<OpenRequest?>(null) }
     // Items 171 / 172: long-press menu for images and links.
     var longPress by remember { mutableStateOf<LongPressTarget?>(null) }
     var showDetected by remember { mutableStateOf(false) }
@@ -431,18 +430,10 @@ fun BrowserRoot(act: BrowserActivity) {
         val from = store.tabs.find { it.id == fromTabId } ?: tab
         val toHost = OpenPolicy.normalize(AdBlocker.hostOf(url)) ?: return
         val fromHost = OpenPolicy.normalize(AdBlocker.hostOf(from.url)) ?: ""
-        if (fromHost.isBlank() || from.url.isBlank() || from.url.startsWith("about:")) {
+        // Item 176: never show the "Open this site?" prompt. Open in a new tab
+        // unless this source host has a saved BLOCK policy.
+        if (OpenPolicy.shouldOpenInNewTab(from.url, fromHost, toHost, prefs.openPolicy(fromHost))) {
             openInNewTab(url, asPopup = true, fromTabId = fromTabId)
-            return
-        }
-        if (OpenPolicy.sameSite(fromHost, toHost)) {
-            openInNewTab(url, asPopup = true, fromTabId = fromTabId)
-            return
-        }
-        when (prefs.openPolicy(fromHost)) {
-            OpenPolicy.ALLOW -> openInNewTab(url, asPopup = true, fromTabId = fromTabId)
-            OpenPolicy.BLOCK -> { }
-            else -> pendingOpen = OpenRequest(fromHost, url, toHost)
         }
     }
 
@@ -475,7 +466,6 @@ fun BrowserRoot(act: BrowserActivity) {
             showDetected -> { showDetected = false; return true }
             showBookmarks -> { showBookmarks = false; return true }
             showHistory -> { showHistory = false; return true }
-            pendingOpen != null -> { pendingOpen = null; return true }
             sheetOpen -> {
                 val ids = pending.map { it.sourceTabId }.filter { it.isNotBlank() }.distinct()
                 PendingQueue.close()
@@ -502,7 +492,7 @@ fun BrowserRoot(act: BrowserActivity) {
 
     val openerOpen = tab.openerId?.let { oid -> store.tabs.any { it.id == oid } } == true
     val hasOverlay = showTabs || showMenu || showShieldMenu || showDetected || showBookmarks ||
-        showHistory || pendingOpen != null || sheetOpen || (suggestions.isNotEmpty() && addrFocused) || addrFocused
+        showHistory || sheetOpen || (suggestions.isNotEmpty() && addrFocused) || addrFocused
     val interceptBack = BrowserBackPolicy.shouldIntercept(
         isFullscreen = act.customView != null,
         hasOverlay = hasOverlay,
@@ -833,22 +823,6 @@ fun BrowserRoot(act: BrowserActivity) {
                 onCopyLink = { u -> longPress = null; copyText(u) },
                 onDownloadLink = { u -> longPress = null; LongPressSupport.download(act, lp.tabId, u, image = false) },
                 onDismiss = { longPress = null },
-            )
-        }
-        val openReq = pendingOpen
-        if (openReq != null) {
-            OpenSiteSheet(
-                req = openReq,
-                onOpen = { always ->
-                    if (always) prefs.setOpenPolicy(openReq.fromHost, OpenPolicy.ALLOW)
-                    pendingOpen = null
-                    openInNewTab(openReq.url, asPopup = true)
-                },
-                onBlock = { always ->
-                    if (always) prefs.setOpenPolicy(openReq.fromHost, OpenPolicy.BLOCK)
-                    pendingOpen = null
-                },
-                onDismiss = { pendingOpen = null },
             )
         }
         if (showTabs) {
