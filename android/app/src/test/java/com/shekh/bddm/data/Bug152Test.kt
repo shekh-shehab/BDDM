@@ -29,7 +29,7 @@ class Bug152Test {
 
     private val ffmpeg = File("/usr/bin/ffmpeg")
     private val realRemux: (File, File) -> Boolean = { src, dst ->
-        val p = ProcessBuilder(listOf(ffmpeg.absolutePath) + VideoFinalizer.remuxArgs(src, dst)).redirectErrorStream(true).start()
+        val p = ProcessBuilder(listOf(ffmpeg.absolutePath) + VideoFinalizer.remuxArgsFor(src, dst)).redirectErrorStream(true).start()
         p.inputStream.readBytes()
         p.waitFor() == 0
     }
@@ -55,7 +55,8 @@ class Bug152Test {
     @Test
     fun acceptsRealMp4AndFragmentedMp4() {
         assertEquals(MediaCheck.Kind.MP4, MediaCheck.inspect(res("bug152-remuxed.mp4")))
-        assertEquals(MediaCheck.Kind.MP4, MediaCheck.inspect(res("bug152-fragmented.mp4")))
+        // Item 179: fragmented MP4 is a complete file, but it is told apart so it can be rewritten.
+        assertEquals(MediaCheck.Kind.MP4_FRAGMENTED, MediaCheck.inspect(res("bug152-fragmented.mp4")))
     }
 
     @Test
@@ -166,6 +167,105 @@ class Bug152Test {
         assertEquals("aac_adtstoasc", a[a.indexOf("-bsf:a") + 1])
         assertEquals("mp4", a[a.indexOf("-f") + 1])
         assertEquals("/x/out.mp4", a.last())
+    }
+
+    // ---- item 179: HLS with fMP4 segments is written by yt-dlp as a fragmented MP4 ----
+
+    private fun topBoxes(f: File): List<String> {
+        val out = ArrayList<String>()
+        java.io.RandomAccessFile(f, "r").use { raf ->
+            var pos = 0L
+            val h = ByteArray(8)
+            while (pos < raf.length()) {
+                raf.seek(pos); raf.readFully(h)
+                val size = ((h[0].toLong() and 255) shl 24) or ((h[1].toLong() and 255) shl 16) or ((h[2].toLong() and 255) shl 8) or (h[3].toLong() and 255)
+                out.add(String(h, 4, 4, Charsets.ISO_8859_1))
+                pos += size
+            }
+        }
+        return out
+    }
+
+    private fun hasBox(f: File, name: String): Boolean = ffprobeTrace(f).contains("type:'$name'")
+
+    private fun ffprobeTrace(f: File): String {
+        val p = ProcessBuilder("/usr/bin/ffprobe", "-v", "trace", f.absolutePath).redirectErrorStream(true).start()
+        val t = String(p.inputStream.readBytes())
+        p.waitFor()
+        return t
+    }
+
+    @Test
+    fun fragmentedHlsFileFromTheSiteIsNotTreatedAsAFinishedNormalMp4() {
+        // Real first 3 fragments of the user's xhamster AV1 HLS download (init + moof/mdat, no sidx/mfra).
+        val f = res("item179-hls-fmp4.mp4")
+        assertEquals(listOf("ftyp", "moov", "moof", "mdat", "moof", "mdat", "moof", "mdat").take(8), topBoxes(f).take(8))
+        assertEquals(MediaCheck.Kind.MP4_FRAGMENTED, MediaCheck.inspect(f))
+        assertEquals(MediaCheck.Kind.MP4, MediaCheck.inspect(res("bug152-remuxed.mp4")))
+    }
+
+    @Test
+    fun finishRewritesAFragmentedMp4WithAnIndexAtTheFront() {
+        assumeTrue(ffmpeg.canExecute())
+        val f = res("item179-hls-fmp4.mp4")
+        val out = VideoFinalizer.finish(f, realRemux)
+        assertEquals(f.absolutePath, out.absolutePath)
+        assertEquals(MediaCheck.Kind.MP4, MediaCheck.inspect(out))
+        val boxes = topBoxes(out)
+        assertFalse(boxes.toString(), boxes.contains("moof"))
+        assertTrue(boxes.toString(), boxes.indexOf("moov") < boxes.indexOf("mdat"))
+        assertTrue("keyframe table", hasBox(out, "stss"))
+        assertNull(out.parentFile.listFiles()!!.firstOrNull { it.name.startsWith(".bddm-remux-") })
+        // still has both streams
+        val p = ProcessBuilder("/usr/bin/ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", out.absolutePath).start()
+        assertEquals(setOf("video", "audio"), String(p.inputStream.readBytes()).trim().lines().toSet())
+        // and ffmpeg can start from the middle
+        val s = ProcessBuilder("/usr/bin/ffmpeg", "-v", "error", "-ss", "5", "-i", out.absolutePath, "-t", "2", "-c", "copy", "-f", "null", "-").redirectErrorStream(true).start()
+        assertEquals(String(s.inputStream.readBytes()), 0, s.waitFor())
+    }
+
+    @Test
+    fun aFragmentedMp4IsKeptWhenTheRewriteFails() {
+        val f = res("item179-hls-fmp4.mp4")
+        val len = f.length()
+        val out = VideoFinalizer.finish(f, failingRemux)
+        assertEquals(f.absolutePath, out.absolutePath)
+        assertEquals(len, out.length())
+        assertEquals(MediaCheck.Kind.MP4_FRAGMENTED, MediaCheck.inspect(out))
+        assertNull(f.parentFile.listFiles()!!.firstOrNull { it.name.startsWith(".bddm-remux-") })
+    }
+
+    @Test
+    fun retryLeavesAFragmentedLeftoverAlone() {
+        val f = res("item179-hls-fmp4.mp4")
+        VideoFinalizer.prepareTarget(f, failingRemux)
+        assertTrue(f.exists())
+    }
+
+    @Test
+    fun defragArgsCopyStreamsAndPutTheIndexFirst() {
+        val a = VideoFinalizer.defragArgs(File("/x/in.mp4"), File("/x/out.mp4"))
+        assertEquals("/x/in.mp4", a[a.indexOf("-i") + 1])
+        assertEquals("copy", a[a.indexOf("-c") + 1])
+        assertEquals("+faststart", a[a.indexOf("-movflags") + 1])
+        assertEquals("0", a[a.indexOf("-map") + 1])
+        assertFalse(a.contains("aac_adtstoasc"))
+        assertFalse(a.joinToString(" ").contains("frag_keyframe"))
+        assertEquals("/x/out.mp4", a.last())
+        // MPEG-TS remux also writes the index first now
+        val t = VideoFinalizer.remuxArgs(File("/x/in.mp4"), File("/x/out.mp4"))
+        assertEquals("+faststart", t[t.indexOf("-movflags") + 1])
+        assertEquals("aac_adtstoasc", t[t.indexOf("-bsf:a") + 1])
+    }
+
+    @Test
+    fun remuxArgsForPicksTheRightRecipe() {
+        val frag = res("item179-hls-fmp4.mp4")
+        val a = VideoFinalizer.remuxArgsFor(frag, File(frag.parentFile, "o.mp4"))
+        assertFalse(a.contains("aac_adtstoasc"))
+        val ts = rawTsNamedMp4()
+        val b = VideoFinalizer.remuxArgsFor(ts, File(ts.parentFile, "o.mp4"))
+        assertTrue(b.contains("aac_adtstoasc"))
     }
 
     // ---- saved jobs after a restart ----

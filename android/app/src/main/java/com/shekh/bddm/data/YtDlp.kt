@@ -295,7 +295,7 @@ object YtDlp {
         val libs = listOf("python", "ffmpeg", "aria2c").joinToString(":") { File(File(packages, it), "usr/lib").absolutePath }
         return try {
             useLock.read {
-                val pb = ProcessBuilder(listOf(bin.absolutePath) + VideoFinalizer.remuxArgs(src, dst)).redirectErrorStream(true)
+                val pb = ProcessBuilder(listOf(bin.absolutePath) + VideoFinalizer.remuxArgsFor(src, dst)).redirectErrorStream(true)
                 pb.environment()["LD_LIBRARY_PATH"] = libs
                 pb.environment()["TMPDIR"] = app.cacheDir.absolutePath
                 val p = pb.start()

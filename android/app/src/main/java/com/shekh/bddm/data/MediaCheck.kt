@@ -14,7 +14,13 @@ import java.io.RandomAccessFile
  * it; MX Player and other strict players refuse it. Pure (java.io only) so it is unit tested.
  */
 object MediaCheck {
-    enum class Kind { MISSING, EMPTY, MP4, MP4_BROKEN, MPEG_TS, OTHER }
+    /**
+     * [MP4_FRAGMENTED] (item 179) is a complete MP4 made of moof+mdat pieces, which is what yt-dlp
+     * writes for an HLS stream whose segments are fMP4/CMAF and that has a single format (no merge,
+     * and its FixupM3u8 step only handles MPEG-TS). It has no sample index, so MX Player and the
+     * phone gallery cannot seek in it and jump back to the start.
+     */
+    enum class Kind { MISSING, EMPTY, MP4, MP4_FRAGMENTED, MP4_BROKEN, MPEG_TS, OTHER }
 
     private const val TS_PACKET = 188
 
@@ -28,7 +34,11 @@ object MediaCheck {
                 raf.readFully(head)
                 when {
                     isMpegTs(head, len) -> Kind.MPEG_TS
-                    isIsoBmff(head) -> if (mp4Complete(raf, len)) Kind.MP4 else Kind.MP4_BROKEN
+                    isIsoBmff(head) -> when (mp4Layout(raf, len)) {
+                        Layout.COMPLETE -> Kind.MP4
+                        Layout.FRAGMENTED -> Kind.MP4_FRAGMENTED
+                        Layout.BROKEN -> Kind.MP4_BROKEN
+                    }
                     else -> Kind.OTHER
                 }
             }
@@ -56,34 +66,41 @@ object MediaCheck {
      * "moov" (the index players need) and an "mdat" (the media). A file cut off while it
      * was written fails one of these.
      */
-    fun mp4Complete(raf: RandomAccessFile, len: Long): Boolean {
+    fun mp4Complete(raf: RandomAccessFile, len: Long): Boolean = mp4Layout(raf, len) != Layout.BROKEN
+
+    enum class Layout { COMPLETE, FRAGMENTED, BROKEN }
+
+    /** Like [mp4Complete], and tells a normal MP4 (index in "moov") from a fragmented one ("moof" boxes). */
+    fun mp4Layout(raf: RandomAccessFile, len: Long): Layout {
         var pos = 0L
         var moov = false
         var mdat = false
+        var moof = false
         val hdr = ByteArray(16)
         var boxes = 0
         while (pos < len) {
-            if (++boxes > 100_000) return false
-            if (len - pos < 8) return false
+            if (++boxes > 100_000) return Layout.BROKEN
+            if (len - pos < 8) return Layout.BROKEN
             raf.seek(pos)
             raf.readFully(hdr, 0, 8)
             var size = u32(hdr, 0)
             val type = String(hdr, 4, 4, Charsets.ISO_8859_1)
             var headerLen = 8L
             if (size == 1L) {
-                if (len - pos < 16) return false
+                if (len - pos < 16) return Layout.BROKEN
                 raf.readFully(hdr, 8, 8)
                 size = (u32(hdr, 8) shl 32) or u32(hdr, 12)
                 headerLen = 16L
             } else if (size == 0L) {
                 size = len - pos // box runs to the end of the file
             }
-            if (size < headerLen || pos + size > len) return false
+            if (size < headerLen || pos + size > len) return Layout.BROKEN
             if (type == "moov") moov = true
             if (type == "mdat") mdat = true
+            if (type == "moof") moof = true
             pos += size
         }
-        return moov && mdat
+        return if (!(moov && mdat)) Layout.BROKEN else if (moof) Layout.FRAGMENTED else Layout.COMPLETE
     }
 
     private fun u32(b: ByteArray, o: Int): Long =
@@ -108,8 +125,27 @@ object VideoFinalizer {
         "-y", "-hide_banner", "-nostdin", "-loglevel", "error",
         "-i", src.absolutePath,
         "-c", "copy", "-bsf:a", "aac_adtstoasc",
+        "-movflags", "+faststart",
         "-f", "mp4", dst.absolutePath,
     )
+
+    /**
+     * Item 179: ffmpeg arguments that rewrite a fragmented MP4 (moof+mdat) as a normal MP4 with the
+     * index (moov, with the keyframe table) at the front. Streams are copied, nothing is re-encoded.
+     * No aac_adtstoasc here: the audio already comes from MP4 and is not ADTS.
+     */
+    fun defragArgs(src: File, dst: File): List<String> = listOf(
+        "-y", "-hide_banner", "-nostdin", "-loglevel", "error",
+        "-i", src.absolutePath,
+        "-map", "0", "-dn", "-ignore_unknown",
+        "-c", "copy",
+        "-movflags", "+faststart",
+        "-f", "mp4", dst.absolutePath,
+    )
+
+    /** The right ffmpeg arguments for [src]: fragmented MP4 is rewritten, MPEG-TS is remuxed (item 179). */
+    fun remuxArgsFor(src: File, dst: File): List<String> =
+        if (MediaCheck.inspect(src) == MediaCheck.Kind.MP4_FRAGMENTED) defragArgs(src, dst) else remuxArgs(src, dst)
 
     /** Temp output beside the file, so the swap is a rename on the same storage. */
     fun tempFor(f: File): File = File(f.parentFile, ".bddm-remux-" + f.nameWithoutExtension.take(60) + ".mp4")
@@ -123,7 +159,7 @@ object VideoFinalizer {
     fun prepareTarget(target: File, remux: (File, File) -> Boolean) {
         if (!target.exists() || !MediaCheck.wantsMp4(target)) return
         when (MediaCheck.inspect(target)) {
-            MediaCheck.Kind.MP4, MediaCheck.Kind.MISSING -> {}
+            MediaCheck.Kind.MP4, MediaCheck.Kind.MP4_FRAGMENTED, MediaCheck.Kind.MISSING -> {}
             MediaCheck.Kind.MPEG_TS -> if (!tryRemux(target, remux)) target.delete()
             else -> target.delete()
         }
@@ -139,6 +175,9 @@ object VideoFinalizer {
         if (!MediaCheck.wantsMp4(file)) return file
         when (MediaCheck.inspect(file)) {
             MediaCheck.Kind.MP4 -> return file
+            // Item 179: a fragmented MP4 plays but cannot be seeked. Rewrite it with a real index;
+            // if that fails the original is kept, because it still plays from the start.
+            MediaCheck.Kind.MP4_FRAGMENTED -> { tryRemux(file, remux); return file }
             MediaCheck.Kind.MPEG_TS -> {
                 if (tryRemux(file, remux)) return file
                 file.delete()
