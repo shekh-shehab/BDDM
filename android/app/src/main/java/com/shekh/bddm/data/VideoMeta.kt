@@ -6,17 +6,19 @@ object VideoMeta {
         val sep = "  ·  "
         append(if (v.format.startsWith("audio:")) "Audio (MP3)" else "Video")
         val running = v.status == "Downloading"
-        if (running && v.percent > 0f) append(sep).append(v.percent.toInt()).append("%")
-        if (v.total > 0) {
+        // Item 178: while joining/remuxing, show only "Merging to MP4…", not a stale 100%.
+        val merging = MergeStatus.isMerging(v.message)
+        if (running && !merging && v.percent > 0f) append(sep).append(v.percent.toInt()).append("%")
+        if (!merging && v.total > 0) {
             append(sep)
             if (running) append(formatBytes(v.doneBytes)).append(" / ")
             if (running && v.totalEstimated) append("~")
             append(formatBytes(v.total))
         }
         // Item 135: HLS downloads say which part is being fetched.
-        if (running && v.parts > 0) append(sep).append("Part ${v.part.coerceIn(0, v.parts)} of ${v.parts}")
-        if (running && v.speed > 0) append(sep).append(formatSpeed(v.speed))
-        if (running && v.eta > 0) append(sep).append(formatEta(v.eta)).append(" left")
+        if (running && !merging && v.parts > 0) append(sep).append("Part ${v.part.coerceIn(0, v.parts)} of ${v.parts}")
+        if (running && !merging && v.speed > 0) append(sep).append(formatSpeed(v.speed))
+        if (running && !merging && v.eta > 0) append(sep).append(formatEta(v.eta)).append(" left")
         if (v.message.isNotBlank()) append(sep).append(v.message)
         if (v.status == "Done" && v.file.isNotBlank()) append(sep).append(v.file.substringAfterLast('/'))
     }

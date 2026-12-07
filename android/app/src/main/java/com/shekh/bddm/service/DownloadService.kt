@@ -287,7 +287,7 @@ class DownloadService : Service() {
                                 totalEstimated = if (shownTotal > 0) p?.estimated == true else it.totalEstimated,
                                 part = if (p != null && p.fragCount > 0) p.fragIndex else it.part,
                                 parts = if (p != null && p.fragCount > 0) p.fragCount else it.parts,
-                                message = if (line.contains("Merging") || line.contains("ExtractAudio") || line.startsWith("[BDDM]")) "Finishing…" else "",
+                                message = MergeStatus.fromYtLine(line),
                             )
                         }
                     }
@@ -301,7 +301,7 @@ class DownloadService : Service() {
                     retryViaBrowser(first, jobId, useUrl, format, dir, useReferer, ua, useCookie, title, outputName, limit, ::progress)
                 }
                 // Bug 152: Done only once the file is a complete video (raw MPEG-TS is remuxed to MP4 first).
-                VideoJobs.update(jobId) { if (it.status == "Cancelled") it else it.copy(message = "Finishing…", speed = 0.0, eta = 0) }
+                VideoJobs.update(jobId) { if (it.status == "Cancelled") it else it.copy(message = MergeStatus.MERGING, speed = 0.0, eta = 0) }
                 val file = VideoFinalizer.finish(downloaded, YtDlp::remuxToMp4)
                 // Bug 156: --keep-video leaves the pre-merge parts; remove them only after a real success.
                 YtDlpErrors.cleanupLeftovers(file)

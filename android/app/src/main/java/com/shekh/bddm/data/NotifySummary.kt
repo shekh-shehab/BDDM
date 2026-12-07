@@ -39,6 +39,14 @@ object NotifySummary {
             count > 1 -> "Downloading $count files"
             else -> if (queued > 0) "$queued queued" else "Preparing…"
         }
+        // Item 178: while every active item is joining/remuxing, show only that status (no percent).
+        if (items.isNotEmpty() && items.all { MergeStatus.isMerging(it.message) }) {
+            val mergeText = buildString {
+                append(MergeStatus.MERGING)
+                if (queued > 0) append(" · $queued queued")
+            }
+            return Result(title, mergeText, -1)
+        }
         val text = buildString {
             fun sep() { if (isNotEmpty()) append(" · ") }
             if (pct >= 0) append("$pct%")
