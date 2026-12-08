@@ -7,7 +7,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +75,21 @@ fun TabSwitcher(
         }
     val count = tabs.count { it.incognito == incognitoSpace }
 
+    // Item 182: open the grid already positioned on the current tab instead of at the top.
+    // The initial index is read once, so typing in search or closing tabs never jumps the grid.
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = visible.indexOfFirst { it.id == currentId }.coerceAtLeast(0),
+    )
+    var centeredOnOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(gridState) {
+        if (centeredOnOpen) return@LaunchedEffect
+        // Wait until the grid has been laid out so item and viewport sizes are known.
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
+        val index = visible.indexOfFirst { it.id == currentId }
+        if (index >= 0) gridState.centerItem(index)
+        centeredOnOpen = true
+    }
+
     Box(Modifier.fillMaxSize().background(SwitcherBg).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             Row(
@@ -114,6 +133,7 @@ fun TabSwitcher(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
+                    state = gridState,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 140.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -191,6 +211,24 @@ fun TabSwitcher(
             dismissButton = { TextButton(onClick = { confirmCloseAll = false }) { Text("Cancel") } },
         )
     }
+}
+
+/**
+ * Item 182: scroll so the item at [index] sits in the middle of the visible grid area
+ * (the area not covered by content padding). Near the start or end of the list the
+ * scroll is clamped by the grid itself, so the item stays as close to the middle as possible.
+ */
+private suspend fun LazyGridState.centerItem(index: Int) {
+    if (layoutInfo.visibleItemsInfo.none { it.index == index }) scrollToItem(index)
+    val info = layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    // Coordinates are relative to the content area: 0 is just after beforeContentPadding.
+    val areaTop = 0
+    val areaBottom = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
+    val areaCenter = (areaTop + areaBottom) / 2
+    val itemCenter = item.offset.y + item.size.height / 2
+    val delta = itemCenter - areaCenter
+    if (delta != 0) scroll { scrollBy(delta.toFloat()) }
 }
 
 @Composable
