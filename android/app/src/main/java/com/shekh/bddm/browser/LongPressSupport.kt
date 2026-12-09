@@ -122,7 +122,8 @@ object LongPressSupport {
     /** "Download image" / "Download link": the same confirmation sheet the browser's DownloadListener uses. */
     fun download(act: BrowserActivity, tabId: String, url: String, image: Boolean) {
         if (LongPressMenu.isBlob(url)) {
-            act.ui.snack(if (image) "This image can't be downloaded yet." else "This file is created inside the page, so BDDM can't download it.")
+            // Item 185: the page reads its own blob and gives it to the app.
+            BlobDownloads.fromPage(act, act.tabViews.get(tabId), url, null, null)
             return
         }
         if (LongPressMenu.isData(url)) {
@@ -167,48 +168,12 @@ object LongPressSupport {
         Thread {
             val wanted = LongPressMenu.suggestedFileName(url, parsed.mime, image)
             val saved = try {
-                writeToDownloadDir(act, wanted, parsed.bytes, parsed.mime)
+                BlobDownloads.saveBytes(act, wanted, parsed.bytes, parsed.mime, "data:")
             } catch (_: Throwable) { null }
             Handler(Looper.getMainLooper()).post {
                 if (saved != null) act.ui.snack("Saved $saved") else act.ui.snack(if (image) "This image couldn't be saved." else "This file couldn't be saved.")
             }
         }.start()
-    }
-
-    private fun writeToDownloadDir(act: BrowserActivity, wanted: String, bytes: ByteArray, mime: String): String? {
-        val dir = BDDMApp.instance.prefs.downloadDirFile()
-        try {
-            dir.mkdirs()
-            val name = UniqueFileNames.allocate(dir, wanted)
-            UniqueFileNames.release(dir, name)
-            File(dir, name).writeBytes(bytes)
-            try { MediaScannerConnection.scanFile(act.applicationContext, arrayOf(File(dir, name).absolutePath), null, null) } catch (_: Exception) {}
-            return name
-        } catch (_: Exception) {
-            // No direct access to the public Download folder (Android 11+): use MediaStore.
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            val resolver = act.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, wanted)
-                put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/BDDM")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            // MediaStore may rename on conflict: read back the final name.
-            val finalName = try {
-                resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
-                }
-            } catch (_: Exception) { null }
-            return finalName ?: wanted
-        }
-        return null
     }
 }
 

@@ -154,6 +154,44 @@ func (e *Engine) AddWithHeaders(rawURL, dir, filename, headersJSON string) (stri
 	return j.ID, nil
 }
 
+// AddFinished lists a file that is already saved on disk as a finished download.
+// It is used for files a web page builds inside itself (a blob: or data: link),
+// which the app writes straight into the folder. source is only shown as the
+// link of the row. The file must already exist as dir/filename.
+func (e *Engine) AddFinished(source, dir, filename string) (string, error) {
+	name := sanitizeName(filename)
+	if name == "" || dir == "" {
+		return "", errors.New("the file name or folder is missing")
+	}
+	st, err := os.Stat(filepath.Join(dir, name))
+	if err != nil || st.IsDir() {
+		return "", errors.New("the saved file was not found")
+	}
+	now := time.Now()
+	e.mu.Lock()
+	if e.closing {
+		e.mu.Unlock()
+		return "", errors.New("BDDM is shutting down")
+	}
+	j := &job{
+		ID:       newID(),
+		URL:      strings.TrimSpace(source),
+		Name:     name,
+		Dir:      dir,
+		Size:     st.Size(),
+		Done:     st.Size(),
+		Parts:    1,
+		Status:   StatusDone,
+		Started:  now,
+		Finished: now,
+	}
+	e.jobs = append(e.jobs, j)
+	e.saveHistoryLocked()
+	e.mu.Unlock()
+	go e.notify()
+	return j.ID, nil
+}
+
 // Pause stops a running or queued download. It can be resumed later.
 func (e *Engine) Pause(id string) error {
 	e.mu.Lock()

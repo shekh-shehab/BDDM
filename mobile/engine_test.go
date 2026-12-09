@@ -377,3 +377,50 @@ func TestUpdateURLOnlyWhenStopped(t *testing.T) {
 		t.Fatal("must refuse while downloading")
 	}
 }
+
+func TestAddFinishedListsSavedFile(t *testing.T) {
+	cfg, dl := t.TempDir(), t.TempDir()
+	e, err := New(cfg, dl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	if err := os.WriteFile(filepath.Join(dl, "frames.zip"), []byte("PK-zip-bytes"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.AddFinished("blob:https://example.com/1234", dl, "frames.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap Snapshot
+	if err := json.Unmarshal([]byte(e.SnapshotJSON()), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Done != 1 || len(snap.Jobs) != 1 {
+		t.Fatalf("want one finished job, got %+v", snap)
+	}
+	j := snap.Jobs[0]
+	if j.ID != id || j.Status != StatusDone || j.Name != "frames.zip" || j.Size != 12 || j.Done != 12 || j.Finished == "" {
+		t.Fatalf("unexpected row: %+v", j)
+	}
+	if p, err := e.FilePath(id); err != nil || p != filepath.Join(dl, "frames.zip") {
+		t.Fatalf("file path = %q, %v", p, err)
+	}
+	// A missing file or a bad name is refused.
+	if _, err := e.AddFinished("blob:x", dl, "nope.zip"); err == nil {
+		t.Fatal("a file that is not on disk must be refused")
+	}
+	if _, err := e.AddFinished("blob:x", dl, ""); err == nil {
+		t.Fatal("an empty name must be refused")
+	}
+	// It survives a restart.
+	e.Close()
+	e2, err := New(cfg, dl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e2.Close()
+	if err := json.Unmarshal([]byte(e2.SnapshotJSON()), &snap); err != nil || snap.Done != 1 {
+		t.Fatalf("after restart: %v %+v", err, snap)
+	}
+}

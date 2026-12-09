@@ -111,11 +111,15 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
         // Item 126: lets pull-to-refresh know when the page scrolls by itself.
         addJavascriptInterface(PullHooks.Bridge(), PullHooks.BRIDGE_NAME)
         val pullStart = PullHooks.install(this)
+        // Item 185: files a page builds inside itself (blob: / data: links) are read by the page and handed to the app.
+        addJavascriptInterface(BlobDownloads.Bridge(), BlobDownloads.BRIDGE_NAME)
+        val blobStart = BlobDownloads.installDocumentStart(this)
         // Items 171 / 172: long-press menu for images and links.
         LongPressSupport.attach(this, act, tabId)
         setDownloadListener { dUrl, dUa, disposition, mime, length ->
-            if (dUrl.startsWith("blob:") || dUrl.startsWith("data:")) {
-                act.ui.snack("This file is created inside the page, so BDDM can't download it.")
+            if (BlobDownloads.isPageFile(dUrl)) {
+                // Item 185: the file only exists inside the page, so the page reads it and gives it to the app.
+                BlobDownloads.fromPage(act, this, dUrl, disposition, mime)
                 return@setDownloadListener
             }
             val t = tab()
@@ -186,6 +190,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 }
                 if (!docStart) MediaHooks.inject(view)
                 if (!pullStart) PullHooks.inject(view)
+                if (!blobStart) BlobDownloads.inject(view)
                 if (current()) act.ui.setProgress(tabId, 5)
             }
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -210,6 +215,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 MediaHooks.inject(view)
                 MediaHooks.rescan(view)
                 PullHooks.inject(view)
+                BlobDownloads.inject(view)
                 if (current()) {
                     act.ui.setProgress(tabId, 100)
                     act.refreshLayout?.isRefreshing = false
