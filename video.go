@@ -301,7 +301,9 @@ func (m *Manager) RetryVideoInfo(id string) error {
 }
 
 // StartVideo starts (or adds paused) a pending video with the chosen options.
-func (m *Manager) StartVideo(id string, opt VideoOptions, dir string, later bool) (JobView, error) {
+// A folder chosen in the window is for this video only, unless remember is
+// set ("Remember this folder for Video/Audio files" ticked).
+func (m *Manager) StartVideo(id string, opt VideoOptions, dir string, later bool, remember bool) (JobView, error) {
 	dir = strings.TrimSpace(dir)
 	if dir != "" {
 		dir = filepath.Clean(dir)
@@ -347,7 +349,9 @@ func (m *Manager) StartVideo(id string, opt VideoOptions, dir string, later bool
 		j.Dir = m.settings.dirForCategory(cat) // not changed in the window
 	default:
 		j.Dir = dir
-		m.rememberDirLocked(cat, dir)
+		if remember {
+			m.rememberDirLocked(cat, dir)
+		}
 	}
 	j.Name = firstNonEmpty(cleanTitle(title), sanitizeName(title), "Video")
 	if !opt.Playlist {

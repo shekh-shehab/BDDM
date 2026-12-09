@@ -241,9 +241,11 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 			VideoOptions
 			Dir   string `json:"dir"`
 			Later bool   `json:"later"`
+			// Remember: "Remember this folder for Video/Audio files" ticked.
+			Remember bool `json:"remember"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
-		job, err := m.StartVideo(r.PathValue("id"), body.VideoOptions, body.Dir, body.Later)
+		job, err := m.StartVideo(r.PathValue("id"), body.VideoOptions, body.Dir, body.Later, body.Remember)
 		if err != nil {
 			reply(w, err)
 			return
@@ -280,6 +282,8 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 			Format  string   `json:"format"`
 			Hash    string   `json:"hash"`
 			Mirrors []string `json:"mirrors"`
+			// Remember: "Remember this folder for <Category> files" ticked.
+			Remember bool `json:"remember"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
 		if body.Hash != "" || len(body.Mirrors) > 0 {
@@ -288,7 +292,7 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 				return
 			}
 		}
-		job, err := m.StartPending(r.PathValue("id"), body.Name, body.Dir, body.Later, body.Format)
+		job, err := m.StartPending(r.PathValue("id"), body.Name, body.Dir, body.Later, body.Format, body.Remember)
 		if err != nil {
 			reply(w, err)
 			return
@@ -336,12 +340,14 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 			Quality string   `json:"quality"`
 			Later   bool     `json:"later"`
 			Again   bool     `json:"again"`
+			// Remember: "Remember this folder for Video files" ticked.
+			Remember bool `json:"remember"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&body); err != nil {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "Bad request"})
 			return
 		}
-		res, err := m.StartProfile(r.PathValue("id"), body.IDs, body.Dir, body.Folder, body.Quality, body.Later, body.Again)
+		res, err := m.StartProfile(r.PathValue("id"), body.IDs, body.Dir, body.Folder, body.Quality, body.Later, body.Again, body.Remember)
 		if err != nil {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
 			return
@@ -738,7 +744,7 @@ func (s *server) handleCaptured(w http.ResponseWriter, r *http.Request) {
 	if err := openAppWindowSize(u, confirmWindowWidth, confirmWindowHeight); err != nil {
 		// No window could be shown: do not lose the download, start it.
 		log.Printf("could not open the confirm window: %v; starting the download", err)
-		if started, err := s.m.StartPending(job.ID, "", "", false, ""); err == nil {
+		if started, err := s.m.StartPending(job.ID, "", "", false, "", false); err == nil {
 			job = started
 			s.offerProgress(job, false)
 		}
@@ -839,7 +845,7 @@ func (s *server) addPendingWindow(w http.ResponseWriter, req AddRequest) {
 	u := "http://127.0.0.1:" + s.port + "/confirm.html?id=" + job.ID
 	if err := openAppWindowSize(u, confirmWindowWidth, confirmWindowHeight); err != nil {
 		log.Printf("could not open the confirm window: %v; starting the download", err)
-		if started, err := s.m.StartPending(job.ID, "", "", false, ""); err == nil {
+		if started, err := s.m.StartPending(job.ID, "", "", false, "", false); err == nil {
 			job = started
 			s.offerProgress(job, false)
 		}

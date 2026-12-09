@@ -324,7 +324,7 @@ func TestProfileListAndDownload(t *testing.T) {
 		t.Errorf("gallery-dl should get the browser's cookies and the link: %s", args)
 	}
 	dir := filepath.Join(dl, "pick")
-	res, err := m.StartProfile(id, []string{v.Items[0].ID, v.Items[1].ID}, dir, "", "best", false, false)
+	res, err := m.StartProfile(id, []string{v.Items[0].ID, v.Items[1].ID}, dir, "", "best", false, false, false)
 	if err != nil || res.Added != 2 || res.Folder != filepath.Join(dir, "natgeo (Instagram)") {
 		t.Fatalf("start: %+v %v", res, err)
 	}
@@ -350,7 +350,7 @@ func TestProfileListAndDownload(t *testing.T) {
 	v = waitProfile(t, m, id)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		res, err = m.StartProfile(id, []string{v.Items[0].ID, v.Items[1].ID}, dir, "", "best", false, false)
+		res, err = m.StartProfile(id, []string{v.Items[0].ID, v.Items[1].ID}, dir, "", "best", false, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -390,7 +390,7 @@ func TestProfileFanslyFromPage(t *testing.T) {
 	if v.State != "error" || v.Error != fanslyHelp {
 		t.Errorf("no page items: %+v", v)
 	}
-	if _, err := m.StartProfile(id, []string{"m1"}, t.TempDir(), "", "best", false, false); err == nil {
+	if _, err := m.StartProfile(id, []string{"m1"}, t.TempDir(), "", "best", false, false, false); err == nil {
 		t.Error("a failed list can't be downloaded")
 	}
 }

@@ -198,6 +198,8 @@
     .err { color: #c5221f; }
     .ok { color: #188038; }
     .note { color: #5f6368; font-size: 12px; margin-top: 8px; }
+    label.remember { display: flex; gap: 6px; align-items: center; margin: 8px 0 0; cursor: pointer; }
+    label.remember input { width: auto; margin: 0; accent-color: #1a73e8; }
     [hidden] { display: none !important; }
   `;
 
@@ -240,6 +242,9 @@
             h("div", { class: "line" },
               h("input", { id: "dir", spellcheck: "false", autocomplete: "off" }),
               h("button", { id: "browse", type: "button", text: "Change..." })),
+            h("label", { class: "remember", title: "Off: the folder above is used for this file only." },
+              h("input", { id: "remember", type: "checkbox" }),
+              h("span", { id: "rememberText", text: "Remember this folder for Documents files" })),
             h("div", { class: "note", id: "note", hidden: true })),
           h("div", { class: "status", id: "status" }),
           h("div", { class: "bar", id: "bar", hidden: true }, h("div")),
@@ -270,6 +275,7 @@
 
   function syncOptions() {
     const pdf = $("format").value === "pdf";
+    $("rememberText").textContent = "Remember this folder for " + (pdf ? "Documents" : "Images") + " files";
     $("pdfopts").hidden = !pdf;
     $("orient").disabled = $("size").value === "fit";
   }
@@ -592,7 +598,7 @@
     const options = {
       name: $("name").value.trim() || stem(fileName) || "Google Drive document",
       format: $("format").value, pageSize: $("size").value, orientation: $("orient").value,
-      dir,
+      dir, remember: !!($("remember") && $("remember").checked),
     };
     try {
       setStatus("Starting...");

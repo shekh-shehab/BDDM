@@ -96,6 +96,7 @@
       <button id="browse">Change...</button>
     </div>
   </div>
+  <label class="chk remember" title="Off: the folder above is used for this profile only."><input type="checkbox" id="remember"> Remember this folder for Video files</label>
   <label class="chk"><input type="checkbox" id="again"> Also download items I downloaded before</label>
   <div class="err" id="err"></div>
 </main>
@@ -235,7 +236,7 @@ async function start(later) {
   for (const b of ["start", "later"]) $(b).disabled = true;
   try {
     const r = await api("/api/profile/" + encodeURIComponent(id) + "/start", {
-      ids, dir: $("dir").value, folder: $("folder").value, quality: $("quality").value, later, again: $("again").checked,
+      ids, dir: $("dir").value, folder: $("folder").value, quality: $("quality").value, later, again: $("again").checked, remember: $("remember").checked,
     });
     const res = r.result || {};
     let msg = res.added + " item(s) added to BDDM" + (later ? " (paused)" : "") + ", saved in " + res.folder + ".";

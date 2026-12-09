@@ -2,8 +2,10 @@ package main
 
 // categories.go: a download folder per file type (like IDM): videos can go
 // to one folder, music to another, and so on. A category with no folder
-// uses the main download folder. When the user picks another folder in the
-// "Download File Info" window, BDDM remembers it for that file type.
+// uses the main download folder. A folder picked in the "Download File
+// Info" window (or another save dialog) is used for that one download
+// only; it is remembered for that file type only when the user ticks
+// "Remember this folder for <Category> files" there.
 
 import (
 	"path/filepath"
@@ -93,9 +95,10 @@ func (s *Settings) dirForCategory(cat string) string {
 // dirFor returns the folder a file of this name goes to.
 func (s *Settings) dirFor(name string) string { return s.dirForCategory(s.categoryOf(name)) }
 
-// rememberDirLocked: the user saved a file of category cat in dir, so files
-// of that type go there from now on. m.mu must be held. Returns whether
-// something changed.
+// rememberDirLocked: the user saved a file of category cat in dir and
+// ticked "Remember this folder for <Category> files", so files of that type
+// go there from now on. m.mu must be held. Returns whether something
+// changed.
 func (m *Manager) rememberDirLocked(cat, dir string) bool {
 	dir = filepath.Clean(strings.TrimSpace(dir))
 	if dir == "" || dir == "." {

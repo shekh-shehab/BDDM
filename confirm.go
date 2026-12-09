@@ -198,8 +198,10 @@ func (m *Manager) Pending(id string) (PendingView, error) {
 }
 
 // StartPending starts (or, with later=true, adds paused) a pending download
-// using the name and folder chosen in the window.
-func (m *Manager) StartPending(id, name, dir string, later bool, format string) (JobView, error) {
+// using the name and folder chosen in the window. A chosen folder is for
+// this download only, unless remember is set ("Remember this folder for
+// <Category> files" ticked).
+func (m *Manager) StartPending(id, name, dir string, later bool, format string, remember bool) (JobView, error) {
 	name = sanitizeName(strings.TrimSpace(name))
 	dir = strings.TrimSpace(dir)
 	if dir != "" {
@@ -230,12 +232,14 @@ func (m *Manager) StartPending(id, name, dir string, later bool, format string) 
 	if name != "" {
 		j.Want = name
 	}
-	// The folder of the file type, or the one chosen in the window (which is
-	// then remembered for files of this type).
+	// The folder of the file type, or the one chosen in the window (this
+	// download only; remembered for files of this type only when asked).
 	cat := m.settings.categoryOf(firstNonEmpty(j.Want, j.pend.suggest))
 	if dir != "" {
 		j.Dir = dir
-		m.rememberDirLocked(cat, dir)
+		if remember {
+			m.rememberDirLocked(cat, dir)
+		}
 	} else {
 		j.Dir = m.settings.dirForCategory(cat)
 	}

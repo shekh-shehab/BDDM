@@ -163,6 +163,8 @@ type PDFOptions struct {
 	Orientation  string `json:"orientation"` // portrait, landscape
 	AllowMissing bool   `json:"allowMissing"`
 	Dir          string `json:"dir"` // folder chosen in the Save as PDF panel
+	// Remember: "Remember this folder for Documents/Images files" ticked.
+	Remember bool `json:"remember,omitempty"`
 }
 
 // Page sizes in points (1/72 inch), portrait.
@@ -319,7 +321,7 @@ func (m *Manager) PDFFinish(id string, o PDFOptions) (JobView, int, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if choseDir {
+	if choseDir && o.Remember {
 		catName := base
 		if o.Format == "png" {
 			catName = "x.png"

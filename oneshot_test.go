@@ -98,7 +98,7 @@ func TestSendAnywhereAskedOnce(t *testing.T) {
 	if n := o2.n.Load(); n != 0 {
 		t.Fatalf("the window asked the server %d times", n)
 	}
-	if _, err := m.StartPending(pv.ID, "", "", false, ""); err != nil {
+	if _, err := m.StartPending(pv.ID, "", "", false, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if done := waitDone(t, m, pv.ID, time.Minute); done.Status != StatusDone || o2.n.Load() != 1 {

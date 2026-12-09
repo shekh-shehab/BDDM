@@ -1,4 +1,4 @@
-BDDM 1.6.1 - installing on a Windows computer
+BDDM 1.6.2 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,12 +92,23 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.1
+3. What is new in 1.6.2
 -----------------------
+Folders you choose are for one file only. When you pick another folder
+in the "Download File Info" window (or the Download Video, profile or
+Save as PDF window), only that download goes there. The folder saved
+for that file type stays as it was. To use the chosen folder for that
+file type from now on, tick "Remember this folder for ... files" (off
+by default) under "Save to". A folder saved earlier for a file type
+(for example Video = Desktop) stays until you change it in Settings >
+"Folders by file type", or tick the checkbox with another folder.
+
+3b. What was new in 1.6.1
+-------------------------
 Cleaner app icon: the BDDM text is gone from the icon, and the shield
 and arrow are bigger.
 
-3b. What was new in 1.6.0
+3c. What was new in 1.6.0
 -------------------------
 Torrents grew up. Open a torrent's Details (the new button on its row)
 to see everything about it, and choose more before and during the

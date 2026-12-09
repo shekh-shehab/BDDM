@@ -238,7 +238,7 @@ func TestMegaplayLikeStream(t *testing.T) {
 	if ref != "http://player.example/" || !fix || !strings.HasSuffix(u, "/master.m3u8?t=sub") {
 		t.Fatalf("referer %q, hidden pieces %v, url %q", ref, fix, u)
 	}
-	if _, err := m.StartVideo(id, VideoOptions{Quality: "best"}, dl, false); err != nil {
+	if _, err := m.StartVideo(id, VideoOptions{Quality: "best"}, dl, false, false); err != nil {
 		t.Fatal(err)
 	}
 	done := waitDone(t, m, id, 2*time.Minute)
@@ -261,7 +261,7 @@ func TestMegaplayLikeStream(t *testing.T) {
 	if v := waitVideoReady(t, m, id); v.State != "ready" {
 		t.Fatalf("window error: %s", v.Error)
 	}
-	if _, err := m.StartVideo(id, VideoOptions{Quality: "mp3"}, dl, false); err != nil {
+	if _, err := m.StartVideo(id, VideoOptions{Quality: "mp3"}, dl, false, false); err != nil {
 		t.Fatal(err)
 	}
 	done = waitDone(t, m, id, 2*time.Minute)

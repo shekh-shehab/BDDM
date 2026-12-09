@@ -253,7 +253,7 @@ func TestFewerRequests(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if _, err := m.StartPending(pj.ID, "", "", false, ""); err != nil {
+	if _, err := m.StartPending(pj.ID, "", "", false, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if v := waitDone(t, m, pj.ID, time.Minute); v.Status != StatusDone {

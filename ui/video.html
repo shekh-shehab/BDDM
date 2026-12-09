@@ -36,6 +36,8 @@
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .check { display: flex; gap: 7px; align-items: center; margin-right: 14px; }
   .check input { accent-color: var(--accent); }
+  label.remember { display: flex; gap: 7px; align-items: center; font-size: 13px; color: var(--text2); margin-top: 8px; cursor: pointer; }
+  label.remember input { margin: 0; accent-color: var(--accent); }
   select, input[type=text] { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 7px 10px; outline: none; }
   input[type=text] { flex: 1; width: 100%; }
   input:focus, select:focus { border-color: var(--accent); }
@@ -111,6 +113,7 @@
         <input id="dir" type="text" spellcheck="false" autocomplete="off">
         <button id="browse">Change...</button>
       </div>
+      <label class="remember" title="Off: the folder above is used for this download only."><input type="checkbox" id="remember"> <span id="rememberText">Remember this folder for Video files</span></label>
     </div>
   </div>
   <div class="err" id="err"></div>
@@ -182,7 +185,7 @@ function build(v) {
   q.append(opt("q", "mp3", "Audio only (MP3)", fmtBytes(info.audioSize), false, false));
   q.append(opt("q", "m4a", "Audio only (M4A)", fmtBytes(info.audioSize), false, false));
   // keep the grid tidy: the audio options get a full row each when the count does not fit
-  q.onchange = () => markSelected(q);
+  q.onchange = () => { markSelected(q); updateRememberText(); };
   const sl = $("subLang");
   sl.innerHTML = "";
   const subs = info.subtitles || [];
@@ -257,6 +260,12 @@ async function load() {
   }
   setTimeout(load, v.state === "tools" ? 700 : 900);
 }
+// The checkbox names the type the download will be saved as (Video, or
+// Audio for "Audio only").
+function updateRememberText() {
+  const q = choice("q");
+  $("rememberText").textContent = "Remember this folder for " + (q === "mp3" || q === "m4a" ? "Audio" : "Video") + " files";
+}
 function choice(name) { const i = document.querySelector("input[name=" + name + "]:checked"); return i ? i.value : ""; }
 async function start(later) {
   $("err").textContent = "";
@@ -265,7 +274,7 @@ async function start(later) {
     await api("/api/video/" + encodeURIComponent(id) + "/start", {
       quality: choice("q") || "best", thumb: $("thumbOpt").checked,
       subs: $("subsOpt").checked && !!$("subLang").value, subLang: $("subLang").value,
-      playlist: choice("pl") === "all", dir: dirTouched ? $("dir").value : "", later,
+      playlist: choice("pl") === "all", dir: dirTouched ? $("dir").value : "", later, remember: $("remember").checked,
     });
     answered = true;
     window.close();

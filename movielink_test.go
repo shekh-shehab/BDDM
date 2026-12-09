@@ -108,7 +108,7 @@ func TestMovielinkLikeStream(t *testing.T) {
 	if ms.origins.Load() == 0 {
 		t.Fatal("no Origin was sent")
 	}
-	if _, err := m.StartVideo(v.ID, VideoOptions{Quality: "best"}, dl, false); err != nil {
+	if _, err := m.StartVideo(v.ID, VideoOptions{Quality: "best"}, dl, false, false); err != nil {
 		t.Fatal(err)
 	}
 	done := waitDone(t, m, v.ID, 2*time.Minute)

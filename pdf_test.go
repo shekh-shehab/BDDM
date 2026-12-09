@@ -176,6 +176,23 @@ func TestPDFFinishUsesChosenDir(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dl, j.Name)); err == nil {
 		t.Fatal("file was also written to the default folder")
 	}
+	// Without "Remember this folder for Documents files" the Documents
+	// folder does not change: the chosen folder was for this file only.
+	if got := m.PDFDefaultDir("Notes.pdf", "pdf"); got != dl {
+		t.Fatalf("Documents folder changed without the checkbox: %q, want %q", got, dl)
+	}
+
+	// With the checkbox ticked, the chosen folder is saved for Documents.
+	id, err = m.PDFStart("Notes2.pdf", "https://drive.google.com/file/d/y/view", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.PDFPage(id, 0, testPage(20, 20, false)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.PDFFinish(id, PDFOptions{Format: "pdf", Dir: chosen, Remember: true}); err != nil {
+		t.Fatal(err)
+	}
 	if got := m.PDFDefaultDir("Notes.pdf", "pdf"); got != filepath.Clean(chosen) {
 		t.Fatalf("remembered Documents folder: %q, want %q", got, chosen)
 	}

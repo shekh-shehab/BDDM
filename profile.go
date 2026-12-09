@@ -1021,8 +1021,9 @@ func mergeMedia(a, b []MediaItem) []MediaItem {
 
 // StartProfile queues the picked items. quality is the video quality
 // ("best", "1080", "720", "480"); again=true also downloads items that
-// were downloaded before.
-func (m *Manager) StartProfile(id string, ids []string, dir, folder, quality string, later, again bool) (ProfileResult, error) {
+// were downloaded before. A chosen folder is for this profile only, unless
+// remember is set ("Remember this folder for Video files" ticked).
+func (m *Manager) StartProfile(id string, ids []string, dir, folder, quality string, later, again, remember bool) (ProfileResult, error) {
 	var res ProfileResult
 	dir = strings.TrimSpace(dir)
 	m.mu.Lock()
@@ -1095,7 +1096,9 @@ func (m *Manager) StartProfile(id string, ids []string, dir, folder, quality str
 	if res.Added > 0 {
 		m.groups = append(m.groups, g)
 		m.saveGroupsLocked()
-		m.rememberDirLocked("Video", dir)
+		if remember {
+			m.rememberDirLocked("Video", dir)
+		}
 	}
 	m.scheduleLocked()
 	m.saveHistoryLocked()
