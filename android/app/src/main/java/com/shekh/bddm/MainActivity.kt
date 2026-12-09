@@ -274,6 +274,10 @@ fun AppRoot() {
                     showAdd = false
                     Downloads.startPending(ctx, item, later)
                 },
+                onStartEarly = { url, site ->
+                    showAdd = false
+                    Downloads.startEarly(ctx, url, site)
+                },
                 onSendToPc = if (com.shekh.bddm.data.SendToPc.isPaired()) ({ url ->
                     showAdd = false
                     com.shekh.bddm.data.SendToPc.send(ctx, url)

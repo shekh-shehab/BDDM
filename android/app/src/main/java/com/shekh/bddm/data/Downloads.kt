@@ -7,6 +7,7 @@ import android.webkit.WebSettings
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.shekh.bddm.service.DownloadService
@@ -69,10 +70,11 @@ object Downloads {
         } catch (_: Exception) { false }
     }
 
-    fun startVideo(ctx: Context, item: PendingDownload, later: Boolean) {
+    /** Returns the new job's id, or null when nothing was started (saved for later). */
+    fun startVideo(ctx: Context, item: PendingDownload, later: Boolean, titlePending: Boolean = false): String? {
         if (later) {
             LaterStore.add(item)
-            return
+            return null
         }
         LaterStore.remove(item.url)
         val dir = java.io.File(item.dir.ifBlank { com.shekh.bddm.BDDMApp.instance.prefs.downloadDirFile().absolutePath })
@@ -91,9 +93,51 @@ object Downloads {
                 cookie = headers["Cookie"].orEmpty(),
                 userAgent = headers["User-Agent"].orEmpty(),
                 origin = headers["Origin"].orEmpty(),
+                titlePending = titlePending,
             )
         )
         kick(ctx)
+        return jobId
+    }
+
+    private val earlyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Item 151: the early button in Add download. Starts the video now (before its details are read), then waits
+     * for the details in the background (the same yt-dlp run the sheet already started, not a second one) and
+     * gives the download its real title. One tap = one download.
+     */
+    fun startEarly(ctx: Context, url: String, site: LinkPaste.Site) {
+        val offer = EarlyDownload.offer(site)
+        val id = startVideo(
+            ctx,
+            PendingDownload(url = url, title = "", subtitle = site.label, kind = PendingDownload.Kind.Video, qualityId = offer.qualityId),
+            later = false, titlePending = true,
+        ) ?: return
+        VideoJobs.update(id) { it.copy(title = it.outputName.substringBeforeLast('.').ifBlank { it.title }) }
+        earlyScope.launch {
+            val title = try { YtDlp.probe(url).title } catch (_: Throwable) { "" }
+            if (title.isNotBlank() && title != url) {
+                VideoJobs.update(id) { if (!it.titlePending) it else it.copy(infoTitle = title, title = if (it.active) title else it.title) }
+            }
+            applyEarlyTitle(id)
+        }
+    }
+
+    /** Renames a finished early download to its real title (once it is Done and the title is known). */
+    @Synchronized
+    fun applyEarlyTitle(jobId: String) {
+        val j = VideoJobs.get(jobId) ?: return
+        if (!j.titlePending || j.status != "Done" || j.file.isBlank()) return
+        val title = j.infoTitle.ifBlank { YtDlp.probeCache.get(j.url)?.title.orEmpty() }
+        if (title.isBlank()) return
+        val old = java.io.File(j.file)
+        val renamed = EarlyDownload.renameFinished(old, title, j.url)
+        VideoJobs.update(jobId, persistNow = true) {
+            if (renamed == null) it.copy(titlePending = false, title = it.title)
+            else it.copy(titlePending = false, file = renamed.absolutePath, outputName = renamed.name, title = renamed.nameWithoutExtension)
+        }
+        if (renamed != null) RenamedFiles.scan(old.absolutePath, renamed.absolutePath)
     }
 
     /** Reads the available qualities in the background and updates the queued item in place. */

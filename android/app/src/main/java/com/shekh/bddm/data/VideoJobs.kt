@@ -33,6 +33,8 @@ data class VideoJob(
     val parts: Int = 0,              // item 135: number of HLS parts, 0 = not a stream
     val totalEstimated: Boolean = false, // item 132: total is yt-dlp's (stabilised) guess
     val errorDetail: String = "",    // bug 156: last lines of the yt-dlp/ffmpeg error
+    val titlePending: Boolean = false, // item 151: started before the title was known; renamed when it arrives
+    val infoTitle: String = "",        // item 151: the real title once the video details arrived
 ) {
     val doneBytes: Long get() = if (total > 0) (total * percent / 100f).toLong() else 0
     val active get() = status == "Queued" || status == "Downloading"
@@ -99,7 +101,8 @@ object VideoJobs {
                 .put("message", j.message).put("file", j.file).put("referer", j.referer).put("format", j.format)
                 .put("started", j.started).put("percent", j.percent.toDouble())
                 .put("total", j.total).put("dir", j.dir).put("outputName", j.outputName)
-                .put("errorDetail", j.errorDetail))
+                .put("errorDetail", j.errorDetail)
+                .put("titlePending", j.titlePending).put("infoTitle", j.infoTitle))
         }
         return a.toString()
     }
@@ -115,6 +118,7 @@ object VideoJobs {
                 format = o.optString("format", "best"), started = o.optLong("started"),
                 total = o.optLong("total", 0L), dir = o.optString("dir"), outputName = o.optString("outputName"),
                 errorDetail = o.optString("errorDetail"),
+                titlePending = o.optBoolean("titlePending", false), infoTitle = o.optString("infoTitle"),
             ).takeIf { it.id.isNotBlank() }
         }
     } catch (_: Exception) { emptyList() }

@@ -311,8 +311,11 @@ class DownloadService : Service() {
                         total = if (file.length() > 0) file.length() else it.total, totalEstimated = false,
                         title = file.nameWithoutExtension.ifBlank { it.title }, message = "", errorDetail = "")
                 }
-                scanFile(file.absolutePath)
-                if (BDDMApp.instance.prefs.notifications) notify(jobId.hashCode(), file.name, "Video download finished")
+                // Item 151: a video started before its title was known gets its real name now (if it has arrived).
+                Downloads.applyEarlyTitle(jobId)
+                val shownFile = VideoJobs.get(jobId)?.file?.takeIf { it.isNotBlank() }?.let { File(it) } ?: file
+                scanFile(shownFile.absolutePath)
+                if (BDDMApp.instance.prefs.notifications) notify(jobId.hashCode(), shownFile.name, "Video download finished")
                 return
             } catch (t: Throwable) {
                 if (VideoJobs.get(jobId)?.status == "Cancelled") return

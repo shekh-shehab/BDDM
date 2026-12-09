@@ -362,16 +362,8 @@ object YtDlp {
             // ffmpeg's command and its own stderr are printed only with --verbose (confirmed
             // on a forced merge failure). Cheap: no extra network, just more log lines.
             req.addOption("--verbose")
-            if (formatId == "best" || formatId.isBlank()) {
-                req.addOption("-f", "bv*+ba/b")
-            } else if (formatId.startsWith("h:")) {
-                // Quality picked in the detected-media sheet (item 112): best stream up to that height.
-                val h = formatId.removePrefix("h:").toIntOrNull() ?: 0
-                req.addOption("-f", "bv*[height<=$h]+ba/b[height<=$h]/bv*+ba/b")
-            } else {
-                // Exact id plus best audio (DASH), else the exact id alone (already has audio, e.g. HLS), else best.
-                req.addOption("-f", "$formatId+ba/$formatId/bv*+ba/b")
-            }
+            req.addOption("-f", EarlyDownload.selector(formatId))
+            EarlyDownload.sortOrder(formatId)?.let { req.addOption("-S", it) }
         }
         var lastFile: File? = null
         val started = System.currentTimeMillis()

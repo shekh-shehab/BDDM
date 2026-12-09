@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayCircle
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shekh.bddm.browser.ThumbCache
+import com.shekh.bddm.data.EarlyDownload
 import com.shekh.bddm.data.LinkPaste
 import com.shekh.bddm.data.isMagnet
 import com.shekh.bddm.data.PendingDownload
@@ -57,6 +59,8 @@ fun AddLinkSheet(
     onDismiss: () -> Unit,
     onStartFile: (url: String, later: Boolean) -> Unit,
     onStartVideo: (PendingDownload, later: Boolean) -> Unit,
+    /** Item 151: the early button, pressed while the video details are still loading. */
+    onStartEarly: (url: String, site: LinkPaste.Site) -> Unit = { _, _ -> },
     /** Item 64: shown only while the phone is paired with a PC. */
     onSendToPc: ((url: String) -> Unit)? = null,
 ) {
@@ -132,10 +136,17 @@ fun AddLinkSheet(
             Spacer(Modifier.height(12.dp))
             when (val st = state) {
                 LinkPaste.State.Idle -> {}
-                LinkPaste.State.Loading -> StatusCard {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                    Spacer(Modifier.width(14.dp))
-                    Text("Reading video details…", fontSize = 14.sp)
+                LinkPaste.State.Loading -> {
+                    StatusCard {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                        Spacer(Modifier.width(14.dp))
+                        Text("Reading video details…", fontSize = 14.sp)
+                    }
+                    // Item 151: no need to wait for the quality list.
+                    if (url != null && site != null) {
+                        Spacer(Modifier.height(10.dp))
+                        EarlyDownloadCard(EarlyDownload.offer(site)) { onStartEarly(url, site) }
+                    }
                 }
                 is LinkPaste.State.Failed -> StatusCard(error = true) {
                     Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
@@ -171,6 +182,29 @@ fun AddLinkSheet(
                 ) { Text(if (isSocial) "Download" else "Start download") }
             }
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/** Item 151: one tap starts the download now, before the details and quality list have loaded. */
+@Composable
+private fun EarlyDownloadCard(offer: EarlyDownload.Offer, onClick: () -> Unit) {
+    var tapped by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = if (tapped) 0.08f else 0.14f),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .clickable(enabled = !tapped) { tapped = true; onClick() },
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Download, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(offer.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(2.dp))
+                Text(offer.hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
