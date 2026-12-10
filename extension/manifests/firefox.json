@@ -7,6 +7,8 @@
       "background.js",
       "hls_capture.js",
       "overlay_rules.js",
+      "ig_story.js",
+      "ig_story_bg.js",
       "videos.js",
       "savepdf-bg.js"
     ]
@@ -47,6 +49,7 @@
       "js": [
         "compat.js",
         "overlay_rules.js",
+      "ig_story.js",
         "overlay.js"
       ],
       "all_frames": true,
