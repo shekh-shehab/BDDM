@@ -1,4 +1,4 @@
-BDDM 1.6.3 - installing on a Windows computer
+BDDM 1.6.4 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,8 +92,28 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.3
+3. What is new in 1.6.4
 -----------------------
+Instagram stories: on an Instagram story page, including your story
+archive (instagram.com/stories/archive/...), the "Download with BDDM"
+button stays on the video, and pressing it sends the story's own video
+file to BDDM. If Instagram keeps the sound in a separate file, BDDM joins
+the video and the sound into one MP4.
+
+Instagram reels that open on a /p/ page: reels shorter than 30 seconds
+keep the "Download with BDDM" button.
+
+Instagram and other sites when "Use cookies from" is Chrome, Edge or
+Brave: downloads no longer fail with "Could not copy Chrome cookie
+database" while that browser is open. BDDM uses the cookies the browser
+extension sends, and if it still cannot read the browser's cookies it
+tries again without them.
+
+The browser extension is 1.6.4. In Chrome, Edge and Brave open the
+extensions page and press Reload on the BDDM extension.
+
+3a. What was new in 1.6.3
+-------------------------
 Magnet links open in BDDM. Install 1.6.3 and click a magnet link on a
 website: the BDDM "Add torrent" window opens, where you choose the files
 and press Start. If another program already handles magnet links (for
@@ -107,7 +127,7 @@ BDDM extension (or load the folder again). If BDDM is not running, the
 browser handles the link as before. Hold Alt while clicking to leave a
 magnet link to the browser.
 
-3a. What was new in 1.6.2
+3b. What was new in 1.6.2
 -------------------------
 Folders you choose are for one file only. When you pick another folder
 in the "Download File Info" window (or the Download Video, profile or
@@ -118,7 +138,7 @@ by default) under "Save to". A folder saved earlier for a file type
 (for example Video = Desktop) stays until you change it in Settings >
 "Folders by file type", or tick the checkbox with another folder.
 
-3b. What was new in 1.6.1
+3c. What was new in 1.6.1
 -------------------------
 Cleaner app icon: the BDDM text is gone from the icon, and the shield
 and arrow are bigger.
