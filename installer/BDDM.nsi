@@ -11,17 +11,21 @@ Target amd64-unicode
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
+!include "WordFunc.nsh"
 !insertmacro GetParameters
 !insertmacro GetOptions
+!insertmacro WordFind
 
 !ifndef VERSION
-  !define VERSION "1.6.2"
+  !define VERSION "1.6.3"
 !endif
 !define APP "BDDM"
 !define APPNAME "BDDM Download Manager"
 !define APP_USER_MODEL_ID "BDDM.DownloadManager"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BDDM"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define MAGNET_PROGID "BDDM.Magnet"
+!define MAGNET_USERCHOICE "Software\Microsoft\Windows\Shell\Associations\UrlAssociations\magnet\UserChoice"
 
 Name "${APPNAME}"
 OutFile "..\BDDM-Setup.exe"
@@ -168,6 +172,40 @@ Section "BDDM (required)" SecMain
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" 20000
+
+  ; magnet: links open in BDDM (item 142). BDDM is always listed in
+  ; Windows "Default apps"; it becomes the magnet handler only when no
+  ; other app has magnet links, so another torrent app is never replaced.
+  WriteRegStr HKCU "Software\Classes\${MAGNET_PROGID}" "" "URL:Magnet Protocol"
+  WriteRegStr HKCU "Software\Classes\${MAGNET_PROGID}" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\${MAGNET_PROGID}\DefaultIcon" "" '"$INSTDIR\BDDM.exe",0'
+  WriteRegStr HKCU "Software\Classes\${MAGNET_PROGID}\shell\open\command" "" '"$INSTDIR\BDDM.exe" -protocol -- "%1"'
+  WriteRegStr HKCU "Software\BDDM\Capabilities" "ApplicationName" "${APPNAME}"
+  WriteRegStr HKCU "Software\BDDM\Capabilities" "ApplicationDescription" "Downloads files, videos and torrents."
+  WriteRegStr HKCU "Software\BDDM\Capabilities\URLAssociations" "magnet" "${MAGNET_PROGID}"
+  WriteRegStr HKCU "Software\RegisteredApplications" "BDDM" "Software\BDDM\Capabilities"
+
+  StrCpy $R0 "1" ; 1 = BDDM may use the magnet key
+  ReadRegStr $R1 HKCU "${MAGNET_USERCHOICE}" "ProgId"
+  ${If} $R1 != ""
+  ${AndIf} $R1 != "${MAGNET_PROGID}"
+    StrCpy $R0 "0" ; the user chose another app in Default apps
+  ${EndIf}
+  ReadRegStr $R2 HKCR "magnet\shell\open\command" ""
+  ${If} $R2 != ""
+    ClearErrors
+    ${WordFind} "$R2" "BDDM.exe" "E+1" $R3
+    ${If} ${Errors}
+      StrCpy $R0 "0" ; another app has magnet links
+    ${EndIf}
+  ${EndIf}
+  ${If} $R0 == "1"
+    WriteRegStr HKCU "Software\Classes\magnet" "" "URL:Magnet Protocol"
+    WriteRegStr HKCU "Software\Classes\magnet" "URL Protocol" ""
+    WriteRegStr HKCU "Software\Classes\magnet\DefaultIcon" "" '"$INSTDIR\BDDM.exe",0'
+    WriteRegStr HKCU "Software\Classes\magnet\shell\open\command" "" '"$INSTDIR\BDDM.exe" -protocol -- "%1"'
+  ${EndIf}
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 Section "Desktop shortcut" SecDesktop
@@ -226,7 +264,19 @@ Section "Uninstall"
   Delete "$DESKTOP\BDDM.lnk"
   DeleteRegValue HKCU "${RUNKEY}" "BDDM"
   DeleteRegKey HKCU "${UNKEY}"
+  ; Give magnet links back, but only when they still point to BDDM.
+  ReadRegStr $R2 HKCU "Software\Classes\magnet\shell\open\command" ""
+  ${If} $R2 != ""
+    ClearErrors
+    ${WordFind} "$R2" "BDDM.exe" "E+1" $R3
+    ${IfNot} ${Errors}
+      DeleteRegKey HKCU "Software\Classes\magnet"
+    ${EndIf}
+  ${EndIf}
+  DeleteRegKey HKCU "Software\Classes\${MAGNET_PROGID}"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "BDDM"
   DeleteRegKey HKCU "Software\BDDM"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   DeleteRegKey HKCU "Software\Classes\AppUserModelId\${APP_USER_MODEL_ID}"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\${APP_USER_MODEL_ID}"
   ; Settings, history and the video tools are in %APPDATA%\BDDM.

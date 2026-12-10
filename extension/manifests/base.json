@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BDDM Download Catcher",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Sends your browser downloads and videos to the BDDM download manager running on this computer.",
   "icons": {
     "16": "icons/icon16.png",
@@ -39,6 +39,7 @@
       ],
       "js": [
         "compat.js",
+        "magnet_catch.js",
         "content.js"
       ],
       "all_frames": true,

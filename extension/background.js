@@ -49,6 +49,20 @@ function isWebUrl(u) {
   return /^https?:\/\//i.test(u || "");
 }
 
+function isMagnetLink(u) {
+  return /^magnet:/i.test(String(u || "").trim());
+}
+
+// A magnet: link clicked on a page, or chosen from the right-click menu.
+// Returns true when BDDM took it (even if it refused it with a message), so
+// the page's link is left to the browser only when BDDM is not reachable.
+async function sendMagnetToBDDM(url) {
+  const res = await sendToBDDM({ url: String(url).trim() });
+  if (res.kind === "offline") return false;
+  if (res.kind === "error") notify("BDDM could not add this magnet link", res.error);
+  return true;
+}
+
 function baseName(p) {
   if (!p) return "";
   const parts = String(p).split(/[\\/]/);
@@ -929,9 +943,14 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
   } else {
     urls = [info.linkUrl || info.srcUrl || ""];
   }
+  if (urls.length === 1 && isMagnetLink(urls[0])) {
+    if (await sendMagnetToBDDM(urls[0])) notify("Sent to BDDM", "Magnet link: choose the files in the BDDM window.");
+    else notify("BDDM is not running", "Start BDDM first, then try again.");
+    return;
+  }
   urls = urls.filter(isWebUrl);
   if (!urls.length) {
-    notify("BDDM", "This link cannot be sent to BDDM. Only http:// and https:// links work.");
+    notify("BDDM", "This link cannot be sent to BDDM. Only http://, https:// and magnet: links work.");
     return;
   }
   const referer = info.pageUrl || (tab && tab.url) || "";
@@ -963,6 +982,13 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     api.storage.session.set({ skipUntil }).catch(() => {});
     sendResponse({ ok: true });
     return false;
+  }
+  if (msg.type === "magnet") {
+    getSettings().then(async (st) => {
+      if (!st.enabled || !isMagnetLink(msg.url)) return { ok: false };
+      return { ok: await sendMagnetToBDDM(msg.url) };
+    }).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
   }
   if (msg.type === "dupAnswer") {
     answerDuplicate(msg.key, !!msg.again).then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));

@@ -1,4 +1,4 @@
-BDDM 1.6.2 - installing on a Windows computer
+BDDM 1.6.3 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,8 +92,23 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.2
+3. What is new in 1.6.3
 -----------------------
+Magnet links open in BDDM. Install 1.6.3 and click a magnet link on a
+website: the BDDM "Add torrent" window opens, where you choose the files
+and press Start. If another program already handles magnet links (for
+example a torrent app), BDDM does not take them over. To use BDDM for
+them, open Windows Settings > Apps > Default apps, search for
+"BDDM" and set MAGNET to BDDM.
+
+The browser extension also catches the click itself (version 1.6.3). In
+Chrome, Edge and Brave open the extensions page and press Reload on the
+BDDM extension (or load the folder again). If BDDM is not running, the
+browser handles the link as before. Hold Alt while clicking to leave a
+magnet link to the browser.
+
+3a. What was new in 1.6.2
+-------------------------
 Folders you choose are for one file only. When you pick another folder
 in the "Download File Info" window (or the Download Video, profile or
 Save as PDF window), only that download goes there. The folder saved

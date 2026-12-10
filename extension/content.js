@@ -1,3 +1,17 @@
+// 1.6.3: a click on a magnet: link goes to BDDM (it opens the Add torrent
+// window). If BDDM is not running, the browser opens the link as before.
+(() => {
+  if (typeof installMagnetCatcher !== "function") return;
+  installMagnetCatcher(document, async (url) => {
+    try {
+      const r = await api.runtime.sendMessage({ type: "magnet", url, referer: location.href });
+      return !!(r && r.ok);
+    } catch (err) {
+      return false; // the extension was reloaded: leave the link to the browser
+    }
+  });
+})();
+
 // BDDM: hold Alt while clicking a link to let Chrome download it itself
 // (Alt+click is also Chrome's own "download this link" shortcut).
 (() => {

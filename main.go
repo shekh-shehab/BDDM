@@ -29,12 +29,13 @@ import (
 const port = "9614"
 
 // appVersion is the BDDM version shown in Settings and on the update notice.
-const appVersion = "1.6.2"
+const appVersion = "1.6.3"
 
 func main() {
 	runtime.LockOSThread()
 	noWindow := flag.Bool("nowindow", false, "do not open the window (run in the background)")
 	quitRunning := flag.Bool("quit", false, "stop a running BDDM (downloads are paused and saved) and exit")
+	protocolLaunch := flag.Bool("protocol", false, "internal: started by Windows for a magnet: link")
 	registerOnly := flag.Bool("register", false, "update this install's Windows shortcuts and notifications, then exit")
 	windowURL := flag.String("window", "", "internal: show one BDDM page in a WebView2 window")
 	windowKind := flag.String("window-kind", windowKindPage, "internal: main, page, popup or tray")
@@ -59,6 +60,14 @@ func main() {
 		os.Exit(runWindowHost(*windowURL, *windowKind, *windowRectArg))
 	}
 	appURL := "http://127.0.0.1:" + port
+	args := flag.Args()
+	if *protocolLaunch { // a click on a magnet: link: take only the link itself
+		args = protocolMagnets(args)
+		if len(args) == 0 {
+			os.Exit(0)
+		}
+		allowForeground() // this launch holds the right to bring windows to the front
+	}
 	if *registerOnly { // used by the installer after it creates shortcuts
 		if err := registerAppIdentity(); err != nil {
 			os.Exit(1)
@@ -88,11 +97,15 @@ func main() {
 	if err != nil {
 		// Probably BDDM is already running: send it the link (if any) and show its window.
 		if isBDDMRunning(appURL) {
-			for _, u := range flag.Args() {
-				sendToRunning(appURL, u)
+			for _, u := range args {
+				if !sendToRunning(appURL, u) {
+					log.Printf("could not pass %s to the running BDDM", u)
+				}
 			}
 			log.Print("BDDM is already running.")
-			if !*noWindow {
+			if hasTorrentArg(args) {
+				raiseTorrentWindow() // the Add torrent window is the one to show
+			} else if !*noWindow {
 				_ = openAppWindow(appURL)
 			}
 			return
@@ -160,7 +173,7 @@ func main() {
 		}
 	}()
 
-	for _, u := range flag.Args() {
+	for _, u := range args {
 		if isMagnet(u) || looksLikeTorrentPath(u) {
 			var job JobView
 			var err error
@@ -188,7 +201,7 @@ func main() {
 	log.Print("BDDM is running at " + appURL)
 	log.Print("Data folder: " + configDir)
 	log.Print("Close the window any time; use the Quit button in the window to stop BDDM.")
-	if !*noWindow {
+	if !*noWindow && !hasTorrentArg(args) { // a torrent link shows the Add torrent window instead
 		if err := openAppWindow(appURL); err != nil {
 			log.Printf("Could not open the window: %v", err)
 			log.Print("Open " + appURL + " in your browser.")
@@ -294,12 +307,15 @@ func isBDDMRunning(appURL string) bool {
 	return json.NewDecoder(resp.Body).Decode(&v) == nil && v["app"] == "BDDM"
 }
 
-func sendToRunning(appURL, link string) {
+func sendToRunning(appURL, link string) bool {
 	body, _ := json.Marshal(AddRequest{URL: link, Force: true})
-	resp, err := http.Post(appURL+"/api/add", "application/json", bytes.NewReader(body))
-	if err == nil {
-		resp.Body.Close()
+	c := http.Client{Timeout: 20 * time.Second}
+	resp, err := c.Post(appURL+"/api/add", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return false
 	}
+	resp.Body.Close()
+	return resp.StatusCode == 200
 }
 
 // setupWindowHostLog sends a window helper's log to window-host.log, so it

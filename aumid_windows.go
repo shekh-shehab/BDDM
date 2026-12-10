@@ -81,6 +81,11 @@ func registerAppIdentity() error {
 	}
 	exeDir := filepath.Dir(exe)
 
+	// magnet: links open in BDDM (item 142); never fatal.
+	if err := ensureMagnetHandler(exe); err != nil {
+		log.Printf("magnet link handler: %v", err)
+	}
+
 	configDir := filepath.Join(".", "BDDM-data")
 	if d, err := os.UserConfigDir(); err == nil {
 		configDir = filepath.Join(d, "BDDM")

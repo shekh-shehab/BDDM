@@ -33,6 +33,7 @@
       ],
       "js": [
         "compat.js",
+        "magnet_catch.js",
         "content.js"
       ],
       "all_frames": true,
