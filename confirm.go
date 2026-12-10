@@ -79,6 +79,7 @@ func (m *Manager) AddPending(r AddRequest) (JobView, error) {
 		ID: newID(), URL: r.URL, Referer: strings.TrimSpace(r.Referer), Cookie: strings.TrimSpace(r.Cookie),
 		Want: sanitizeName(r.Filename), Dir: m.settings.DownloadDir, Parts: m.settings.Parts,
 		Status: StatusPending, Started: time.Now(), pend: p, PageTitle: cleanValue(strings.TrimSpace(r.Title), 1024),
+		AudioURL: cleanMediaURL(r.AudioURL),
 	}
 	if !isDrive {
 		// "stream.mp4", "download": the page's title says more (names.go).

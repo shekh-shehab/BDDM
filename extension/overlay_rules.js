@@ -49,10 +49,32 @@
     if (/\/shorts\//i.test(url)) return true;
     if (/tiktok\.com\//i.test(url)) return true;
     if (/\/(reel|reels)\//i.test(url)) return true;
+    // Item 188: Instagram also opens reels on /p/<code>/ pages, with or
+    // without the username (/<user>/p/<code>/).
+    if (/^https?:\/\/(?:[\w-]+\.)*instagram\.com\/(?:[\w.-]+\/)?p\/[\w-]+/i.test(url)) return true;
+    if (instagramStoryPage(url)) return true;
     for (const n of (v && v.ancestors) || []) {
       if (SHORT_FORM_TAG_RE.test(n.tagName || n.tag || "")) return true;
     }
     return false;
+  }
+
+  // Item 190: Instagram story pages: the story archive
+  // (/stories/archive/<id>/), a user's stories (/stories/<user>/ and
+  // /stories/<user>/<id>/) and highlights (/stories/highlights/<id>/).
+  // yt-dlp cannot read the archive, so the extension sends the story's own
+  // media file (ig_story.js) instead of the page address.
+  function instagramStoryPage(href) {
+    let u;
+    try { u = new URL(String(href || "")); } catch (e) { return null; }
+    if (!/^https?:$/.test(u.protocol)) return null;
+    const host = u.hostname.toLowerCase().replace(/^(www|m)\./, "");
+    if (host !== "instagram.com") return null;
+    const m = /^\/stories\/(?:(archive|highlights)(?:\/(\d+))?|([A-Za-z0-9._]+)(?:\/(\d+))?)\/?$/.exec(u.pathname);
+    if (!m) return null;
+    if (m[1]) return { kind: m[1], id: m[2] || "" };
+    if (/^(me|create)$/i.test(m[3])) return null;
+    return { kind: "user", user: m[3], id: m[4] || "" };
   }
 
   // A button is offered on a visible, reasonably large video that is not
@@ -176,6 +198,7 @@
     isBlobOrMediaSrc,
     overlayClickTarget,
     safeThumbnail,
+    instagramStoryPage,
     dismissPageKey,
     newDismissedSet,
     markOverlayDismissed,

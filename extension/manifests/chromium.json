@@ -25,6 +25,7 @@
       "js": [
         "compat.js",
         "overlay_rules.js",
+        "ig_story.js",
         "overlay.js"
       ],
       "all_frames": true,

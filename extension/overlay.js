@@ -254,8 +254,18 @@
     for (const el of nodes) {
       if (uid(el) === stickyId) { active = describe(el); break; }
     }
+    const story = typeof storyOf === "function" ? storyOf(location.href) : null;
     if (!active) {
-      try { await api.runtime.sendMessage({ type: "overlayDownload", tabUrl: location.href, frameUrl: location.href }); } catch (e) {}
+      try { await api.runtime.sendMessage(story ? { type: "igStoryDownload", pageUrl: location.href } : { type: "overlayDownload", tabUrl: location.href, frameUrl: location.href }); } catch (e) {}
+      return;
+    }
+    // Item 190: Instagram story pages send the story's own media file.
+    if (story) {
+      const storyMsg = { type: "igStoryDownload", pageUrl: location.href };
+      try {
+        const res = await api.runtime.sendMessage(storyMsg);
+        if (res && res.ok === false && res.error) btn.title = res.error;
+      } catch (e) { /* extension was reloaded */ }
       return;
     }
     const msg = {

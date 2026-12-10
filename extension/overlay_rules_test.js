@@ -53,6 +53,34 @@ eq("16s Instagram reel is shown", t.shouldShowButton(vis({
 eq("16s TikTok is shown", t.shouldShowButton(vis({
   duration: 16, pageUrl: "https://www.tiktok.com/@user/video/123",
 })), true);
+
+// --- item 188: Instagram reels that open on /p/<code>/ pages
+eq("16s Instagram reel on /p/ page is shown", t.shouldShowButton(vis({
+  duration: 16, pageUrl: "https://www.instagram.com/p/ABC/",
+})), true);
+eq("16s Instagram reel on /<user>/p/ page is shown", t.shouldShowButton(vis({
+  duration: 16, pageUrl: "https://www.instagram.com/someone/p/ABC/",
+})), true);
+eq("16s Instagram reel on /p/ page with query is shown", t.shouldShowButton(vis({
+  duration: 16, pageUrl: "https://www.instagram.com/p/ABC/?img_index=1",
+})), true);
+eq("isShortForm Instagram /p/", t.isShortFormVideo({ pageUrl: "https://instagram.com/p/Cxyz_1-2/" }), true);
+// --- item 190: Instagram story pages keep the button for short stories
+eq("short-form: Instagram story archive", t.isShortFormVideo({ pageUrl: "https://www.instagram.com/stories/archive/18062334638675455/" }), true);
+eq("14s Instagram story archive is shown", t.shouldShowButton(vis({
+  duration: 14, pageUrl: "https://www.instagram.com/stories/archive/18062334638675455/",
+})), true);
+eq("14s Instagram user story is shown", t.shouldShowButton(vis({
+  duration: 14, pageUrl: "https://www.instagram.com/stories/someone/3570766765028588805/",
+})), true);
+eq("story page: archive with id", JSON.stringify(t.instagramStoryPage("https://www.instagram.com/stories/archive/18062334638675455/")), JSON.stringify({ kind: "archive", id: "18062334638675455" }));
+eq("story page: user story", JSON.stringify(t.instagramStoryPage("https://www.instagram.com/stories/someone/3570766765028588805/")), JSON.stringify({ kind: "user", user: "someone", id: "3570766765028588805" }));
+eq("story page: highlight", JSON.stringify(t.instagramStoryPage("https://www.instagram.com/stories/highlights/18090946048123978/")), JSON.stringify({ kind: "highlights", id: "18090946048123978" }));
+eq("not a story page: stories tray", t.instagramStoryPage("https://www.instagram.com/stories/me/"), null);
+eq("not a story page: reel", t.instagramStoryPage("https://www.instagram.com/reel/abc/"), null);
+eq("not a story page: other site", t.instagramStoryPage("https://example.com/stories/archive/1/"), null);
+eq("not short-form: other site /p/ page", t.isShortFormVideo({ pageUrl: "https://example.com/p/abc/" }), false);
+eq("not short-form: Instagram profile", t.isShortFormVideo({ pageUrl: "https://www.instagram.com/someone/" }), false);
 eq("isShortForm YouTube Shorts URL", t.isShortFormVideo({ pageUrl: "https://www.youtube.com/shorts/TGmbyMF8geU" }), true);
 eq("isShortForm not a watch page", t.isShortFormVideo({ pageUrl: "https://www.youtube.com/watch?v=TGmbyMF8geU" }), false);
 eq("hide tiny player", t.shouldShowButton(vis({ width: 120, height: 80 })), false);

@@ -237,6 +237,9 @@ type Job struct {
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished"`
 	Removed  bool      `json:"removed,omitempty"` // removed from the list, still in history
+	// AudioURL: separate audio track joined into the video after the
+	// download (item 190, Instagram stories).
+	AudioURL string `json:"audioUrl,omitempty"`
 	// HandedBack: a failed download that the browser extension gave back to
 	// the browser (handback.go). The row stays with a plain message.
 	HandedBack bool `json:"handedBack,omitempty"`
@@ -322,6 +325,10 @@ type Job struct {
 	restarts  int  // automatic restarts in this run (file changed, new link)
 	netWait   bool // waiting for the internet connection to come back
 	skipFrags bool // video: let yt-dlp skip stream pieces that keep failing
+	// noBrowserCookies: yt-dlp could not read the cookies of the browser
+	// chosen in Settings ("Use cookies from"); later runs of this job skip
+	// that browser and use only the cookies the extension sent (item 189).
+	noBrowserCookies atomic.Bool
 
 	// Torrents (runtime only; see torrent.go).
 	th                 torrentHandle // the live torrent, if any
@@ -512,6 +519,10 @@ type AddRequest struct {
 	// Dialog forces the compact video options window, even for a direct
 	// media file (used by the on-video Download button).
 	Dialog bool `json:"dialog,omitempty"`
+	// AudioURL: a separate audio file for this video (Instagram stories
+	// whose video and sound are separate DASH tracks, item 190). BDDM
+	// downloads it after the video and joins the two with ffmpeg.
+	AudioURL string `json:"audioUrl,omitempty"`
 }
 
 // DuplicateError is returned by Add when the URL was already downloaded.
@@ -812,6 +823,7 @@ func (m *Manager) Add(r AddRequest) (JobView, error) {
 		Want: want, Dir: m.settings.dirFor(firstNonEmpty(want, filenameFromURL(r.URL))), Parts: m.settings.Parts,
 		Status: StatusQueued, Started: time.Now(), AutoDir: true,
 		Mirrors: cleanMirrors(r.URL, r.Mirrors), Hash: sum, PageTitle: cleanValue(strings.TrimSpace(r.Title), 1024),
+		AudioURL: cleanMediaURL(r.AudioURL),
 	}
 	j.applyBrowser(r)
 	m.jobs = append(m.jobs, j)
@@ -1743,6 +1755,9 @@ func (m *Manager) runJob(ctx context.Context, j *Job) error {
 		return fmt.Errorf("downloaded, but could not rename file: %w", err)
 	}
 	_ = os.Remove(full + ".bddm.json")
+	if j.AudioURL != "" {
+		return m.joinSeparateAudio(ctx, j)
+	}
 	return nil
 }
 
