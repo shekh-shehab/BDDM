@@ -15,6 +15,7 @@ object NotifySummary {
         val sizeEstimated: Boolean = false,
         val part: Int = 0,
         val parts: Int = 0,
+        val mergePercent: Float = -1f, // item 180
     )
 
     data class Result(val title: String, val text: String, val percent: Int)
@@ -41,11 +42,14 @@ object NotifySummary {
         }
         // Item 178: while every active item is joining/remuxing, show only that status (no percent).
         if (items.isNotEmpty() && items.all { MergeStatus.isMerging(it.message) }) {
+            // Item 180: one merging video whose merge progress is known shows it.
+            val mp = if (count == 1 && items[0].mergePercent >= 0f) items[0].mergePercent.toInt() else -1
             val mergeText = buildString {
                 append(MergeStatus.MERGING)
+                if (mp >= 0) append(" $mp%")
                 if (queued > 0) append(" · $queued queued")
             }
-            return Result(title, mergeText, -1)
+            return Result(title, mergeText, mp)
         }
         val text = buildString {
             fun sep() { if (isNotEmpty()) append(" · ") }

@@ -132,9 +132,36 @@ class DownloadService : Service() {
     /** Pure aggregation: one line for everything that is running. */
     private fun summarize(go: List<com.shekh.bddm.data.Job>, goQueued: Int, videos: List<VideoJob>): Status {
         val items = go.map { NotifySummary.Item(it.name, it.done, it.size, it.speed) } +
-            videos.map { NotifySummary.Item(it.title, it.doneBytes, it.total, it.speed, it.percent, it.message, it.totalEstimated, it.part, it.parts) }
+            videos.map { NotifySummary.Item(it.title, it.doneBytes, it.total, it.speed, it.percent, it.message, it.totalEstimated, it.part, it.parts, it.mergePercent) }
         val r = NotifySummary.build(items, goQueued, NetworkWatcher.waitingReason())
         return Status(r.title, r.text, r.percent, items.size, goQueued)
+    }
+
+    /**
+     * Item 180: every half second, reads ffmpeg's progress file for this job and, once a
+     * merge/remux step has started and its length is known, puts the percentage on the card
+     * and the notification. The first merge line from yt-dlp also switches the card to
+     * "Merging to MP4…" straight away (the progress callback is throttled to 400 ms).
+     */
+    private fun startMergePoller(jobId: String, merge: MergeProgressTracker): java.util.concurrent.ScheduledFuture<*> {
+        return mergePollers.scheduleWithFixedDelay({
+            try {
+                if (!merge.isMerging()) return@scheduleWithFixedDelay
+                val pct = merge.percent()
+                VideoJobs.update(jobId) {
+                    if (it.status == "Cancelled" || !it.active) it
+                    else it.copy(
+                        message = if (MergeStatus.isMerging(it.message)) it.message else MergeStatus.MERGING,
+                        mergePercent = if (pct >= 0f) maxOf(pct, it.mergePercent) else it.mergePercent,
+                        speed = 0.0, eta = 0,
+                    )
+                }
+            } catch (_: Throwable) { }
+        }, 500, 500, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    private fun stopMergePoller(f: java.util.concurrent.ScheduledFuture<*>) {
+        f.cancel(false)
     }
 
     private fun stopSelfNow() {
@@ -239,6 +266,11 @@ class DownloadService : Service() {
                     message = if (YtDlp.updating) "Updating the video engine…" else if (attempt > 1) "Retrying ($attempt/$maxAttempts)…" else "Starting…")
             }
             var lastUi = 0L
+            // Item 180: follows ffmpeg's merge progress for this job (video only, not MP3).
+            val isAudio = format.startsWith("audio:") || format == "bestaudio"
+            val mergeFile = YtDlp.mergeProgressFile(jobId).also { it.delete() }
+            val merge = MergeProgressTracker(mergeFile, YtDlp::ffmpegInfo)
+            val mergePoller = if (isAudio) null else startMergePoller(jobId, merge)
             try {
                 var useUrl = url
                 var useCookie = cookie
@@ -273,6 +305,7 @@ class DownloadService : Service() {
                 val limit = try { JSONObject(EngineHolder.settings.value).optLong("httpDownloadLimit", 0) } catch (_: Exception) { 0L }
                 val sizes = SizeStabilizer()
                 fun progress(pct: Float, eta: Long, line: String) {
+                    if (!isAudio) merge.onYtLine(line)
                     val p = YtProgressParser.parse(line)
                     val shownTotal = if (p != null) sizes.update(p.totalBytes, p.estimated, p.fragIndex, p.fragCount) else 0L
                     val now = System.currentTimeMillis()
@@ -287,7 +320,11 @@ class DownloadService : Service() {
                                 totalEstimated = if (shownTotal > 0) p?.estimated == true else it.totalEstimated,
                                 part = if (p != null && p.fragCount > 0) p.fragIndex else it.part,
                                 parts = if (p != null && p.fragCount > 0) p.fragCount else it.parts,
-                                message = MergeStatus.fromYtLine(line),
+                                // Item 180: a late download-progress line after "[Merger]" must not
+                                // wipe "Merging to MP4…" (yt-dlp's fragment threads can report late).
+                                message = MergeStatus.fromYtLine(line).ifBlank {
+                                    if (merge.isMerging()) MergeStatus.MERGING else ""
+                                },
                             )
                         }
                     }
@@ -296,20 +333,28 @@ class DownloadService : Service() {
                 if (outputName.isNotBlank()) VideoFinalizer.prepareTarget(File(dir, File(outputName).name), YtDlp::remuxToMp4)
                 val downloaded = try {
                     YtDlp.download(useUrl, format, dir, processId = jobId, referer = useReferer, userAgent = ua, cookie = useCookie,
-                        title = title, limitBps = limit, outputName = outputName, onProgress = ::progress)
+                        title = title, limitBps = limit, outputName = outputName,
+                        mergeProgressFile = if (isAudio) null else mergeFile, onProgress = ::progress)
                 } catch (first: Throwable) {
-                    retryViaBrowser(first, jobId, useUrl, format, dir, useReferer, ua, useCookie, title, outputName, limit, ::progress)
+                    retryViaBrowser(first, jobId, useUrl, format, dir, useReferer, ua, useCookie, title, outputName, limit, ::progress,
+                        if (isAudio) null else mergeFile)
                 }
                 // Bug 152: Done only once the file is a complete video (raw MPEG-TS is remuxed to MP4 first).
-                VideoJobs.update(jobId) { if (it.status == "Cancelled") it else it.copy(message = MergeStatus.MERGING, speed = 0.0, eta = 0) }
-                val file = VideoFinalizer.finish(downloaded, YtDlp::remuxToMp4)
-                // Bug 156: --keep-video leaves the pre-merge parts; remove them only after a real success.
+                // Item 180: this sets "Merging to MP4…" even when nothing needs remuxing; the percentage
+                // only appears when BDDM's own ffmpeg really runs (remux callback below).
+                VideoJobs.update(jobId) { if (it.status == "Cancelled") it else it.copy(message = MergeStatus.MERGING, speed = 0.0, eta = 0, mergePercent = -1f) }
+                val file = VideoFinalizer.finish(downloaded) { src, dst ->
+                    if (!isAudio) merge.onOwnRemux(src)
+                    YtDlp.remuxToMp4(src, dst, if (isAudio) null else mergeFile)
+                }
+
                 YtDlpErrors.cleanupLeftovers(file)
                 if (VideoJobs.get(jobId)?.status == "Cancelled") return
                 VideoJobs.update(jobId, persistNow = true) {
                     it.copy(status = "Done", percent = 100f, speed = 0.0, eta = 0, file = file.absolutePath,
                         total = if (file.length() > 0) file.length() else it.total, totalEstimated = false,
-                        title = file.nameWithoutExtension.ifBlank { it.title }, message = "", errorDetail = "")
+                        title = file.nameWithoutExtension.ifBlank { it.title }, message = "", errorDetail = "",
+                        mergePercent = -1f)
                 }
                 // Item 151: a video started before its title was known gets its real name now (if it has arrived).
                 Downloads.applyEarlyTitle(jobId)
@@ -337,6 +382,10 @@ class DownloadService : Service() {
                 VideoJobs.update(jobId, persistNow = true) { it.copy(status = "Error", message = msg, errorDetail = detail, speed = 0.0) }
                 if (BDDMApp.instance.prefs.notifications) notify(jobId.hashCode(), "Video download failed", msg)
                 return
+            } finally {
+                // Item 180: stop polling and remove this job's ffmpeg progress file.
+                mergePoller?.let { stopMergePoller(it) }
+                merge.cleanup()
             }
         }
     }
@@ -359,6 +408,7 @@ class DownloadService : Service() {
         first: Throwable, jobId: String, url: String, format: String, dir: File,
         referer: String, ua: String, cookie: String, title: String, outputName: String, limit: Long,
         progress: (Float, Long, String) -> Unit,
+        mergeProgressFile: File? = null,
     ): File {
         val msg = first.message.orEmpty()
         val fresh = BrowserAuth.preferredStream(MediaDetector.all.value.values.flatten(), url)?.url
@@ -366,7 +416,7 @@ class DownloadService : Service() {
             VideoJobs.update(jobId) { it.copy(message = "Retrying with a fresh link…") }
             try {
                 return YtDlp.download(fresh, format, dir, processId = jobId, referer = referer, userAgent = ua,
-                    cookie = BrowserAuth.cookieHeader(fresh, referer), title = title, limitBps = limit, outputName = outputName, onProgress = progress)
+                    cookie = BrowserAuth.cookieHeader(fresh, referer), title = title, limitBps = limit, outputName = outputName, mergeProgressFile = mergeProgressFile, onProgress = progress)
             } catch (_: Throwable) { }
         }
         if (YtDlp.isHlsOrDash(url) || msg.contains("no m3u", true) || msg.contains("403") || msg.contains("cloudflare", true)) {
@@ -377,7 +427,7 @@ class DownloadService : Service() {
                 tmp.writeText(HlsParser.absolutize(body, url))
                 try {
                     return YtDlp.download(tmp.absolutePath, format, dir, processId = jobId, referer = referer, userAgent = ua,
-                        cookie = cookie, title = title, limitBps = limit, outputName = outputName, onProgress = progress)
+                        cookie = cookie, title = title, limitBps = limit, outputName = outputName, mergeProgressFile = mergeProgressFile, onProgress = progress)
                 } finally {
                     try { tmp.delete() } catch (_: Exception) {}
                 }
@@ -387,7 +437,7 @@ class DownloadService : Service() {
             val caught = try { StreamCatcher.capture(url, referer, ua) } catch (_: Throwable) { null }
             if (!caught.isNullOrBlank()) {
                 return YtDlp.download(caught, format, dir, processId = jobId, referer = referer, userAgent = ua,
-                    cookie = BrowserAuth.cookieHeader(caught, referer), title = title, limitBps = limit, outputName = outputName, onProgress = progress)
+                    cookie = BrowserAuth.cookieHeader(caught, referer), title = title, limitBps = limit, outputName = outputName, mergeProgressFile = mergeProgressFile, onProgress = progress)
             }
         }
         if (isBlockedDownload(msg) || BrowserAuth.looksBlockedOrExpired(msg, 0)) {
@@ -411,6 +461,11 @@ class DownloadService : Service() {
         const val EXTRA_UA = "ua"
         const val EXTRA_JOB_ID = "job_id"
         const val EXTRA_NAME = "starting_name"
+
+        /** Item 180: one small thread polls ffmpeg's merge progress files. */
+        private val mergePollers = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "bddm-merge-progress").apply { isDaemon = true }
+        }
     }
 }
 
