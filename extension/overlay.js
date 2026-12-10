@@ -261,7 +261,7 @@
     }
     // Item 190: Instagram story pages send the story's own media file.
     if (story) {
-      const storyMsg = { type: "igStoryDownload", pageUrl: location.href };
+      const storyMsg = { type: "igStoryDownload", pageUrl: location.href, videoDuration: Number.isFinite(active.duration) ? active.duration : 0 };
       try {
         const res = await api.runtime.sendMessage(storyMsg);
         if (res && res.ok === false && res.error) btn.title = res.error;

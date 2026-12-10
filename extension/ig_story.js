@@ -24,16 +24,74 @@
 
   // Instagram's CDN links carry the encoding in "efg" (base64 JSON with
   // vencode_tag). Audio tracks have "audio" in that tag.
-  function efgTag(u) {
+  function efgInfo(u) {
     let efg = "";
-    try { efg = new URL(u).searchParams.get("efg") || ""; } catch (e) { return ""; }
-    if (!efg) return "";
+    try { efg = new URL(u).searchParams.get("efg") || ""; } catch (e) { return {}; }
+    if (!efg) return {};
     try {
       const b64 = efg.replace(/-/g, "+").replace(/_/g, "/");
       const json = typeof atob === "function" ? atob(b64) : Buffer.from(b64, "base64").toString("utf8");
       const o = JSON.parse(json);
-      return String((o && o.vencode_tag) || "");
-    } catch (e) { return ""; }
+      return o && typeof o === "object" ? o : {};
+    } catch (e) { return {}; }
+  }
+
+  function efgTag(u) {
+    return String(efgInfo(u).vencode_tag || "");
+  }
+
+  // The video and the audio track of one story share the same asset id in
+  // their "efg" (so they can be paired), and it has the story's length.
+  function igAssetId(u) {
+    const o = efgInfo(u);
+    const id = o.xpv_asset_id != null ? o.xpv_asset_id : o.video_id;
+    return id != null && id !== "" ? String(id) : "";
+  }
+
+  function igDuration(u) {
+    const n = Number(efgInfo(u).duration_s);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  // The browser's player asks for a media file in pieces, with the byte
+  // range in the address (...mp4?...&bytestart=1004&byteend=80696). Such an
+  // address returns only that piece, which is not a playable file. Without
+  // the two parameters the same address returns the whole track.
+  // Returns { url, start, end } (start/end -1 when there was no range).
+  function stripByteRange(u) {
+    let x;
+    try { x = new URL(u); } catch (e) { return { url: String(u || ""), start: -1, end: -1 }; }
+    const b = x.searchParams.get("bytestart");
+    const e = x.searchParams.get("byteend");
+    if (b === null && e === null) return { url: x.href, start: -1, end: -1 };
+    x.searchParams.delete("bytestart");
+    x.searchParams.delete("byteend");
+    const start = /^\d+$/.test(b || "") ? parseInt(b, 10) : -1;
+    const end = /^\d+$/.test(e || "") ? parseInt(e, 10) : -1;
+    return { url: x.href, start, end };
+  }
+
+  // Remembers one CDN media response in a tab's list. Pieces of the same
+  // file are one entry (address without the byte range); its size is the
+  // furthest byte seen or the file size the server reported.
+  //   info: { url, kind, contentType, status, contentLength, contentRangeTotal, now }
+  function noteSeen(list, info, max) {
+    const r = stripByteRange(info.url);
+    let size = -1;
+    if (info.contentRangeTotal > 0) size = info.contentRangeTotal;
+    else if (r.end >= 0) size = r.end + 1;
+    else if (info.status === 200 && info.contentLength >= 0) size = info.contentLength;
+    const kind = info.kind || igTrackKind(r.url, info.contentType) || "video";
+    let e = list.find((x) => x.url === r.url);
+    if (e) {
+      e.time = info.now;
+      if (size > e.size) e.size = size;
+    } else {
+      e = { url: r.url, kind, size, time: info.now, asset: igAssetId(r.url), dur: igDuration(r.url) };
+      list.push(e);
+      if (max && list.length > max) list.shift();
+    }
+    return e;
   }
 
   // "audio", "video" or "" (unknown) for a CDN media link.
@@ -137,18 +195,37 @@
 
   // Chooses what BDDM downloads.
   //   api: mediaFromItem() of the story, or null
-  //   seen: CDN media requests the browser made [{url, kind, size, time}]
+  //   seen: CDN media the browser loaded [{url, kind, size, time, asset, dur}]
+  //   hintDuration: the length (seconds) of the video the page is playing
   // Returns { video, audio, source } or { photo: true } or null.
-  function chooseStoryMedia(api, seen) {
+  function chooseStoryMedia(api, seen, hintDuration) {
     // A progressive MP4 with sound is one file: the simplest download.
     if (api && api.video && api.videoHasAudio) return { video: api.video, audio: "", source: "api" };
     // Otherwise the DASH video track, joined with the DASH audio by BDDM.
     if (api && api.dashVideo) return { video: api.dashVideo, audio: api.dashAudio || "", source: "api-dash" };
     if (api && api.video) return { video: api.video, audio: "", source: "api" };
     const list = (seen || []).filter((s) => s && isInstagramCdnUrl(s.url));
-    const videos = list.filter((s) => s.kind === "video").sort((a, b) => (b.size || 0) - (a.size || 0));
-    const audios = list.filter((s) => s.kind === "audio").sort((a, b) => (b.size || 0) - (a.size || 0));
-    if (videos.length) return { video: videos[0].url, audio: audios.length ? audios[0].url : "", source: "network" };
+    // One group per story: its video and audio tracks share the asset id.
+    const groups = new Map();
+    for (const e of list) {
+      const key = e.asset || "";
+      let g = groups.get(key);
+      if (!g) { g = { video: null, audio: null, last: 0, dur: 0 }; groups.set(key, g); }
+      const slot = e.kind === "audio" ? "audio" : "video";
+      if (!g[slot] || (e.size || 0) > (g[slot].size || 0)) g[slot] = e;
+      if (e.time > g.last) g.last = e.time;
+      if (e.dur) g.dur = e.dur;
+    }
+    let cands = [...groups.values()].filter((g) => g.video);
+    if (hintDuration > 0) {
+      const near = cands.filter((g) => g.dur && Math.abs(g.dur - hintDuration) <= 1.5);
+      if (near.length) cands = near;
+    }
+    cands.sort((a, b) => b.last - a.last);
+    if (cands.length) {
+      const g = cands[0];
+      return { video: g.video.url, audio: g.audio ? g.audio.url : "", source: "network" };
+    }
     if (api && api.photo) return { photo: true };
     return null;
   }
@@ -164,6 +241,11 @@
     storyOf,
     isInstagramCdnUrl,
     efgTag,
+    efgInfo,
+    igAssetId,
+    igDuration,
+    stripByteRange,
+    noteSeen,
     igTrackKind,
     parseDashManifest,
     mediaFromItem,

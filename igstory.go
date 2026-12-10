@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -60,6 +61,8 @@ func (m *Manager) joinSeparateAudio(ctx context.Context, j *Job) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		// What ffmpeg said (no cookies or links in it) helps to see why.
+		log.Printf("[%s] joining video and sound failed: %v", j.displayName(), err)
 		return errors.New("the video was downloaded, but BDDM could not join its sound")
 	}
 	if err := os.Rename(tmp, video); err != nil {

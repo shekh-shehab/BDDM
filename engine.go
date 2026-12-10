@@ -1755,6 +1755,10 @@ func (m *Manager) runJob(ctx context.Context, j *Job) error {
 		return fmt.Errorf("downloaded, but could not rename file: %w", err)
 	}
 	_ = os.Remove(full + ".bddm.json")
+	// The file is complete. The parts bar (last drawn up to a second ago,
+	// maybe before the first byte) must not stay on the row if a later
+	// step fails: it said "0 done, 8 waiting" next to 100%.
+	j.setSegs(nil)
 	if j.AudioURL != "" {
 		return m.joinSeparateAudio(ctx, j)
 	}
