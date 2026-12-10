@@ -49,7 +49,6 @@ fun SettingsScreen() {
     var updateMsg by remember { mutableStateOf<String?>(null) }
     var updateUrl by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var policies by remember { mutableStateOf(prefs.openPolicyEntries()) }
 
     LaunchedEffect(Unit) {
         try {
@@ -201,25 +200,6 @@ fun SettingsScreen() {
                     wifiOnly = it; prefs.wifiOnly = it; pushEngine("wifiOnly" to it); com.shekh.bddm.data.NetworkWatcher.apply()
                 }
                 Toggle("Show notifications", null, notify) { notify = it; prefs.notifications = it; pushEngine("notifications" to it) }
-                if (policies.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text("Always Open or Block from these sites", fontWeight = FontWeight.Medium)
-                    Text("These choices come from the “Always for this site” box when a page tries to open another site.",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    policies.forEach { (host, policy) ->
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(host)
-                                Text(if (policy == OpenPolicy.ALLOW) "Always open in a new tab" else "Always block",
-                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            TextButton(onClick = {
-                                prefs.setOpenPolicy(host, OpenPolicy.ASK)
-                                policies = prefs.openPolicyEntries()
-                            }) { Text("Ask again") }
-                        }
-                    }
-                }
             }
         }
         Spacer(Modifier.height(10.dp))
