@@ -5,7 +5,7 @@
 //    file to BDDM as a direct download (with the browser's cookies), not
 //    the page address (yt-dlp cannot read the story archive).
 const igStorySeen = new Map(); // tabId -> { page, list: [{url, kind, size, time}] }
-const IG_STORY_MAX = 40;
+const IG_STORY_MAX = 60;
 
 function igStoryHeader(details, name) {
   const h = (details.responseHeaders || []).find((x) => x.name.toLowerCase() === name);
@@ -20,22 +20,17 @@ function igStoryRecord(details) {
   try { path = new URL(details.url).pathname.toLowerCase(); } catch (e) { return; }
   const isMedia = ct.startsWith("video/") || ct.startsWith("audio/") || /\.mp4$/.test(path);
   if (!isMedia || /\.(m4s|ts)$/.test(path)) return;
-  let size = -1;
   const cr = igStoryHeader(details, "content-range").match(/\/(\d+)\s*$/);
-  if (cr) size = parseInt(cr[1], 10);
-  else if (details.statusCode === 200) size = parseInt(igStoryHeader(details, "content-length") || "-1", 10);
-  // Small pieces (init segments, previews) are not the story.
-  if (size >= 0 && size < 50 * 1024) return;
+  const cl = parseInt(igStoryHeader(details, "content-length") || "-1", 10);
   const e = igStorySeen.get(details.tabId) || { page: "", list: [] };
-  const kind = igTrackKind(details.url, ct) || "video";
-  const old = e.list.find((x) => x.url === details.url);
-  if (old) {
-    old.time = Date.now();
-    if (size > old.size) old.size = size;
-  } else {
-    e.list.push({ url: details.url, kind, size, time: Date.now() });
-    if (e.list.length > IG_STORY_MAX) e.list.shift();
-  }
+  // Every piece counts (the small ones are the sound and the file headers);
+  // pieces of one file become one entry without the byte range in its address.
+  noteSeen(e.list, {
+    url: details.url, contentType: ct, status: details.statusCode,
+    contentLength: Number.isFinite(cl) ? cl : -1,
+    contentRangeTotal: cr ? parseInt(cr[1], 10) : -1,
+    now: Date.now(),
+  }, IG_STORY_MAX);
   igStorySeen.set(details.tabId, e);
 }
 
@@ -91,7 +86,7 @@ async function handleIgStoryDownload(msg, sender) {
   // 2. CDN media the browser loaded for this story.
   const e = tab ? igStorySeen.get(tab.id) : null;
   const seen = e ? e.list : [];
-  const pick = chooseStoryMedia(apiMedia, seen);
+  const pick = chooseStoryMedia(apiMedia, seen, Number(msg && msg.videoDuration) || 0);
   if (pick && pick.photo) {
     return { ok: false, error: "This story is a photo, not a video." };
   }
