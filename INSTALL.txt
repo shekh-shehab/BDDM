@@ -1,4 +1,4 @@
-BDDM 1.6.4 - installing on a Windows computer
+BDDM 1.6.5 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,8 +92,21 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.4
+3. What is new in 1.6.5
 -----------------------
+Instagram archived stories download as the full video with sound. In
+1.6.4 the download could fail with "the video was downloaded, but BDDM
+could not join its sound", and the saved file did not play. BDDM now
+saves the whole video and its sound, and joins them into one MP4.
+
+A failed download no longer shows "Parts: 0 done, 8 waiting" next to
+"100.0%" when the file itself was fully downloaded.
+
+The browser extension is 1.6.5. In Chrome, Edge and Brave open the
+extensions page and press Reload on the BDDM extension.
+
+3a. What was new in 1.6.4
+-------------------------
 Instagram stories: on an Instagram story page, including your story
 archive (instagram.com/stories/archive/...), the "Download with BDDM"
 button stays on the video, and pressing it sends the story's own video
@@ -112,7 +125,7 @@ tries again without them.
 The browser extension is 1.6.4. In Chrome, Edge and Brave open the
 extensions page and press Reload on the BDDM extension.
 
-3a. What was new in 1.6.3
+3b. What was new in 1.6.3
 -------------------------
 Magnet links open in BDDM. Install 1.6.3 and click a magnet link on a
 website: the BDDM "Add torrent" window opens, where you choose the files
@@ -127,7 +140,7 @@ BDDM extension (or load the folder again). If BDDM is not running, the
 browser handles the link as before. Hold Alt while clicking to leave a
 magnet link to the browser.
 
-3b. What was new in 1.6.2
+3c. What was new in 1.6.2
 -------------------------
 Folders you choose are for one file only. When you pick another folder
 in the "Download File Info" window (or the Download Video, profile or
@@ -138,12 +151,12 @@ by default) under "Save to". A folder saved earlier for a file type
 (for example Video = Desktop) stays until you change it in Settings >
 "Folders by file type", or tick the checkbox with another folder.
 
-3c. What was new in 1.6.1
+3d. What was new in 1.6.1
 -------------------------
 Cleaner app icon: the BDDM text is gone from the icon, and the shield
 and arrow are bigger.
 
-3c. What was new in 1.6.0
+3e. What was new in 1.6.0
 -------------------------
 Torrents grew up. Open a torrent's Details (the new button on its row)
 to see everything about it, and choose more before and during the
