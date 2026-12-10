@@ -405,6 +405,9 @@ func (m *Manager) baseArgs(j *Job) (args []string, done func()) {
 		args = append(args, "--enable-file-urls")
 	}
 	browser, _ := cookiesBrowser.Load().(string)
+	if j.noBrowserCookies.Load() {
+		browser = ""
+	}
 	if isYouTube(j.URL) {
 		// YouTube: let yt-dlp pick its clients and headers itself (passing
 		// browser cookies to YouTube makes it use clients that need extra
@@ -444,9 +447,6 @@ func (m *Manager) baseArgs(j *Job) (args []string, done func()) {
 			args = append(args, "--add-header", k+":"+j.extra[k])
 		}
 	}
-	if browser != "" {
-		args = append(args, "--cookies-from-browser", browser)
-	}
 	// The browser's cookies of every host (page, playlist, CDN) in a
 	// temporary cookies.txt: yt-dlp gives each host its own cookies.
 	path, remove, err := writeCookieFile("", j.URL, j.Cookie, j.jar)
@@ -456,7 +456,51 @@ func (m *Manager) baseArgs(j *Job) (args []string, done func()) {
 		args = append(args, "--cookies", path)
 		done = remove
 	}
+	// Chrome, Edge and Brave lock their cookie database while they are open,
+	// so yt-dlp cannot copy it on Windows and stops ("Could not copy Chrome
+	// cookie database", yt-dlp issue 7271), even though the extension
+	// already sent that browser's cookies for this link. Read the browser
+	// only when the extension sent none.
+	if browser != "" && !(path != "" && lockedCookieBrowser(browser)) {
+		args = append(args, "--cookies-from-browser", browser)
+	}
 	return args, done
+}
+
+// lockedCookieBrowser: a Chromium browser whose cookie database yt-dlp
+// cannot copy on Windows while the browser is open.
+func lockedCookieBrowser(b string) bool {
+	switch b {
+	case "chrome", "edge", "brave":
+		return true
+	}
+	return false
+}
+
+// msgBrowserCookiesLocked: shown when yt-dlp could not read the browser's
+// cookies (the browser was open) and the run without them failed too.
+const msgBrowserCookiesLocked = "BDDM could not read the browser's cookies because the browser is open."
+
+// isBrowserCookieLock: yt-dlp stopped because it could not copy the cookie
+// database of the browser chosen in "Use cookies from".
+func isBrowserCookieLock(msg string) bool {
+	low := strings.ToLower(msg)
+	return strings.Contains(low, "could not copy chrome cookie database") ||
+		strings.Contains(msg, msgBrowserCookiesLocked)
+}
+
+// skipBrowserCookies: after a cookie-database error, the next runs of the
+// job do without "Use cookies from". Reports whether a retry makes sense.
+func skipBrowserCookies(j *Job, msg string) bool {
+	if !isBrowserCookieLock(msg) || j.noBrowserCookies.Load() {
+		return false
+	}
+	if b, _ := cookiesBrowser.Load().(string); b == "" {
+		return false
+	}
+	j.noBrowserCookies.Store(true)
+	log.Printf("[%s] yt-dlp could not read the browser's cookies (browser open); trying again without them", j.Name)
+	return true
 }
 
 // isStreamJob: the job is a direct HLS/DASH playlist link.
@@ -505,6 +549,14 @@ func (m *Manager) ytdlpCommand(ctx context.Context, args ...string) *exec.Cmd {
 
 // runJSON runs yt-dlp -J and decodes its answer.
 func (m *Manager) runJSON(j *Job, extra ...string) (map[string]any, error) {
+	data, err := m.runJSONOnce(j, extra...)
+	if err != nil && skipBrowserCookies(j, err.Error()) {
+		data, err = m.runJSONOnce(j, extra...)
+	}
+	return data, err
+}
+
+func (m *Manager) runJSONOnce(j *Job, extra ...string) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	args, done := m.baseArgs(j)
@@ -797,6 +849,12 @@ func friendlyVideoError(msg string) string {
 			return "YouTube still asks to confirm you are not a bot. Open YouTube in " + browserName(b) + ", make sure you are signed in, close that browser fully, then press Try again."
 		}
 		return "YouTube asks to confirm you are not a bot. Fix: in BDDM Settings > Video tools, set \"Use cookies from\" to Firefox (be signed in to YouTube there), then press Try again."
+	case isBrowserCookieLock(msg):
+		b := "the browser"
+		if c, _ := cookiesBrowser.Load().(string); c != "" {
+			b = browserName(c)
+		}
+		return msgBrowserCookiesLocked + " Close " + b + " fully and press Try again, or set BDDM Settings > Video tools > \"Use cookies from\" to Off."
 	case strings.Contains(low, "private video"):
 		return "This video is private."
 	case strings.Contains(low, "login") || strings.Contains(low, "log in") || strings.Contains(low, "cookies"):
@@ -1080,6 +1138,9 @@ func (m *Manager) runVideo(ctx context.Context, j *Job) error {
 		err := m.runVideoOnce(ctx, j)
 		if err == nil || ctx.Err() != nil {
 			return err
+		}
+		if skipBrowserCookies(j, err.Error()) {
+			continue
 		}
 		if isRefused(err.Error()) && m.nextReferer(j) {
 			j.setMessage("The site refused the stream (403); trying another Referer...")

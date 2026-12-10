@@ -322,6 +322,10 @@ type Job struct {
 	restarts  int  // automatic restarts in this run (file changed, new link)
 	netWait   bool // waiting for the internet connection to come back
 	skipFrags bool // video: let yt-dlp skip stream pieces that keep failing
+	// noBrowserCookies: yt-dlp could not read the cookies of the browser
+	// chosen in Settings ("Use cookies from"); later runs of this job skip
+	// that browser and use only the cookies the extension sent (item 189).
+	noBrowserCookies atomic.Bool
 
 	// Torrents (runtime only; see torrent.go).
 	th                 torrentHandle // the live torrent, if any
