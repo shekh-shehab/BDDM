@@ -10,7 +10,10 @@ import com.shekh.bddm.data.LaunchPolicy
 /**
  * Item 149: the home-screen icon entry. It has no screen. Every tap starts a fresh instance
  * (own task, never in Recents), so BDDM always hears about the tap, even when the browser is
- * already running. A plain tap opens the browser on a new tab with the address bar focused.
+ * already running.
+ * Item 187: a plain tap while BDDM is still running in the background goes back to the screen
+ * that was showing. A plain tap after BDDM was fully closed opens the browser on a blank start
+ * page; the saved tabs stay open in the tab switcher.
  * A link or file handed over through this entry still goes to the confirm popup (item 138).
  */
 class LaunchActivity : ComponentActivity() {
@@ -29,16 +32,48 @@ class LaunchActivity : ComponentActivity() {
             isInternalLaunch = src.getBooleanExtra("com.shekh.bddm.INTERNAL", false),
         )
         when (route) {
-            LaunchPolicy.LauncherRoute.NewTab -> startActivity(
-                Intent(this, BrowserActivity::class.java)
-                    .putExtra(LaunchPolicy.EXTRA_NEW_TAB, true)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
+            LaunchPolicy.LauncherRoute.NewTab -> onPlainIconTap()
             LaunchPolicy.LauncherRoute.Popup -> forward(ShareActivity::class.java, src, internal = false)
             LaunchPolicy.LauncherRoute.Browser -> forward(BrowserActivity::class.java, src, internal = true)
         }
         finish()
         overridePendingTransition(0, 0)
+    }
+
+    /** Item 187: resume the running app, or open the start page after a full close. */
+    private fun onPlainIconTap() {
+        val screens = BDDMApp.instance.screensCreatedInProcess.get()
+        when (LaunchPolicy.iconTap(screens)) {
+            LaunchPolicy.IconTap.Resume -> {
+                // Bring BDDM's own task forward as it is, so Downloads on top of the browser stays on top.
+                if (!bringAppTaskToFront()) {
+                    startActivity(Intent(this, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+            LaunchPolicy.IconTap.StartPage -> startActivity(
+                Intent(this, BrowserActivity::class.java)
+                    .putExtra(LaunchPolicy.EXTRA_START_PAGE, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    private fun bringAppTaskToFront(): Boolean {
+        return try {
+            val am = getSystemService(android.app.ActivityManager::class.java) ?: return false
+            val main = packageName
+            val task = am.appTasks.firstOrNull { t ->
+                val info = t.taskInfo
+                listOfNotNull(info.baseActivity, info.topActivity, info.baseIntent?.component).any {
+                    it.packageName == main &&
+                        (it.className == BrowserActivity::class.java.name || it.className == MainActivity::class.java.name)
+                }
+            } ?: return false
+            task.moveToFront()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun forward(cls: Class<*>, src: Intent, internal: Boolean) {

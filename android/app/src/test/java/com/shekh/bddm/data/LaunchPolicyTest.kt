@@ -201,7 +201,8 @@ class LaunchPolicyTest {
         assertTrue(browser.contains("if (savedInstanceState == null) consumeNewTabRequest()"))
         assertTrue(Regex("onNewIntent[\\s\\S]*?consumeNewTabRequest\\(\\)").containsMatchIn(browser))
         assertTrue(browser.contains("editing = true"))
-        assertTrue(launch.contains("LaunchPolicy.EXTRA_NEW_TAB"))
+        // Item 187: the icon entry no longer opens a new tab on every tap (see Item187Test).
+        assertFalse(launch.contains("LaunchPolicy.EXTRA_NEW_TAB"))
     }
 
     private fun manifest(): String {

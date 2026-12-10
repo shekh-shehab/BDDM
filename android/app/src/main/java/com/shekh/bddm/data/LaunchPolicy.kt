@@ -9,7 +9,11 @@ object LaunchPolicy {
     const val MENU_DOWNLOADS = "Downloads"
     const val MENU_OPEN_DOWNLOADS = "Open Downloads"
 
-    /** Item 149: sent by the launcher entry so the browser opens a new tab with the address bar focused. */
+    /**
+     * Item 149: sent by the launcher entry so the browser opens a new tab with the address bar focused.
+     * Item 187: the launcher entry no longer sends it; only an old home-screen shortcut that still
+     * names MainActivity does.
+     */
     const val EXTRA_NEW_TAB = "com.shekh.bddm.NEW_TAB"
 
     enum class LauncherRoute { NewTab, Popup, Browser }
@@ -37,6 +41,35 @@ object LaunchPolicy {
             HandoffPolicy.Route.Browser -> LauncherRoute.Browser
             HandoffPolicy.Route.None -> LauncherRoute.NewTab
         }
+    }
+
+    /** Item 187: sent by the launcher entry on a cold start (new process): show the start page, keep the tabs. */
+    const val EXTRA_START_PAGE = "com.shekh.bddm.START_PAGE"
+
+    enum class IconTap {
+        /** The app is still running in the background: go back to whatever screen was showing. */
+        Resume,
+        /** The app was fully closed: open the browser on a blank start page. Saved tabs are kept. */
+        StartPage,
+    }
+
+    /**
+     * Item 187: a plain tap on the home-screen icon.
+     * [screensCreatedInProcess] counts the browser / downloads screens created since this process
+     * started (the count lives in memory only, so a new process always starts at 0).
+     */
+    fun iconTap(screensCreatedInProcess: Int): IconTap =
+        if (screensCreatedInProcess > 0) IconTap.Resume else IconTap.StartPage
+
+    /**
+     * Item 187: which tab the start page uses on a cold start. A blank normal tab that is already
+     * open is reused (the current one first, so nothing moves); otherwise a new blank tab is added
+     * at the end. No saved tab is closed or changed. Returns the index to show, or -1 to add a tab.
+     */
+    fun startPageTab(urls: List<String>, incognito: List<Boolean>, current: Int): Int {
+        fun blank(i: Int) = !incognito.getOrElse(i) { false } && DownloadTabPolicy.isBlankUrl(urls[i])
+        if (current in urls.indices && blank(current)) return current
+        return urls.indices.firstOrNull { blank(it) } ?: -1
     }
 
     enum class NewTabAction { ReuseBlank, Add }

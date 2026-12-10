@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (divertHandoff(intent, fromCreate = true)) return
         if (forwardLauncherToBrowser(intent)) return
+        BDDMApp.instance.screensCreatedInProcess.incrementAndGet()   // item 187
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -75,7 +76,12 @@ class MainActivity : ComponentActivity() {
                 Intent(this, BrowserActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                     .putExtra("com.shekh.bddm.INTERNAL", true)
-                    .putExtra(LaunchPolicy.EXTRA_NEW_TAB, true),
+                    .apply {
+                        // Item 187: after a full close show the start page; while running keep the current tab.
+                        if (LaunchPolicy.iconTap(BDDMApp.instance.screensCreatedInProcess.get()) == LaunchPolicy.IconTap.StartPage) {
+                            putExtra(LaunchPolicy.EXTRA_START_PAGE, true)
+                        }
+                    },
             )
         }
         finish()

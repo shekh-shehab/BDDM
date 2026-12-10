@@ -40,6 +40,13 @@ class BDDMApp : Application() {
         try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
     }
 
+    /**
+     * Item 187: how many browser / downloads screens this process has created. It lives in memory
+     * only, so it is 0 exactly when the app was fully closed (new process) and above 0 while the
+     * app is still running in the background.
+     */
+    val screensCreatedInProcess = java.util.concurrent.atomic.AtomicInteger(0)
+
     override fun onCreate() {
         super.onCreate()
         instance = this

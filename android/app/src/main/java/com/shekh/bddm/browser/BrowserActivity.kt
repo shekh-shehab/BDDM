@@ -112,10 +112,37 @@ class BrowserActivity : ComponentActivity() {
             if (cur == null || cur.url.isNotBlank()) store.addTab(url = url) else { cur.url = url; store.saveTabs() }
         }
         if (savedInstanceState == null) consumeNewTabRequest()
+        // Item 187: before this screen counts as "running", so the launcher can tell a cold start apart.
+        consumeStartPageRequest()
+        BDDMApp.instance.screensCreatedInProcess.incrementAndGet()
         setContent { BrowserRoot(this) }
     }
 
-    /** Item 149: a launcher tap opens a new tab (a blank one is reused) and asks the screen to focus the address bar. */
+    /**
+     * Item 187: the home-screen icon was tapped after BDDM was fully closed. Show a blank start
+     * page (an open blank tab is reused, otherwise a new blank tab is added). Saved tabs are kept
+     * and stay in the tab switcher. Runs even when Android hands back a savedInstanceState, because
+     * a task kept in Recents after the process died is still a cold start from the icon.
+     * A task reopened from Recents itself (launched-from-history) keeps its screen.
+     */
+    private fun consumeStartPageRequest() {
+        val i = intent ?: return
+        if (!i.getBooleanExtra(LaunchPolicy.EXTRA_START_PAGE, false)) return
+        i.removeExtra(LaunchPolicy.EXTRA_START_PAGE)
+        if (i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (!i.dataString.isNullOrBlank() || !i.getStringExtra("query").isNullOrBlank()) return
+        val pick = LaunchPolicy.startPageTab(
+            urls = store.tabs.map { it.url },
+            incognito = store.tabs.map { it.incognito },
+            current = store.currentIndex(),
+        )
+        if (pick < 0) store.addTab() else if (pick != store.currentIndex()) store.activate(pick)
+    }
+
+    /**
+     * Item 149: an old home-screen shortcut opens a new tab (a blank one is reused) and asks the
+     * screen to focus the address bar. Item 187: the icon itself no longer does this.
+     */
     private fun consumeNewTabRequest() {
         if (intent?.getBooleanExtra(LaunchPolicy.EXTRA_NEW_TAB, false) != true) return
         intent.removeExtra(LaunchPolicy.EXTRA_NEW_TAB)
