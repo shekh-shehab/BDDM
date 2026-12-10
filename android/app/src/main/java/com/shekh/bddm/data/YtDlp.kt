@@ -286,7 +286,10 @@ object YtDlp {
      * the same step yt-dlp's FixupM3u8 runs. Uses the binary and library path that
      * youtubedl-android sets up for yt-dlp. Returns false on any failure.
      */
-    fun remuxToMp4(src: File, dst: File): Boolean {
+    fun remuxToMp4(src: File, dst: File): Boolean = remuxToMp4(src, dst, null)
+
+    /** Item 180: [progressFile], when given, gets ffmpeg's `-progress` output while it remuxes. */
+    fun remuxToMp4(src: File, dst: File, progressFile: File?): Boolean {
         if (!await()) return false
         val app = com.shekh.bddm.BDDMApp.instance
         val bin = File(app.applicationInfo.nativeLibraryDir, "libffmpeg.so")
@@ -295,7 +298,9 @@ object YtDlp {
         val libs = listOf("python", "ffmpeg", "aria2c").joinToString(":") { File(File(packages, it), "usr/lib").absolutePath }
         return try {
             useLock.read {
-                val pb = ProcessBuilder(listOf(bin.absolutePath) + VideoFinalizer.remuxArgsFor(src, dst)).redirectErrorStream(true)
+                val args = VideoFinalizer.remuxArgsFor(src, dst)
+                val pb = ProcessBuilder(listOf(bin.absolutePath) +
+                    if (progressFile != null) MergeProgress.withProgress(args, progressFile) else args).redirectErrorStream(true)
                 pb.environment()["LD_LIBRARY_PATH"] = libs
                 pb.environment()["TMPDIR"] = app.cacheDir.absolutePath
                 val p = pb.start()
@@ -303,6 +308,33 @@ object YtDlp {
                 if (!p.waitFor(30, TimeUnit.MINUTES)) { p.destroy(); false } else p.exitValue() == 0
             }
         } catch (_: Throwable) { false }
+    }
+
+    /**
+     * Item 180: the bundled ffmpeg's own report about [f] ("ffmpeg -i f"), which holds its
+     * "Duration:" line. Reading the header only; it does not decode the video.
+     */
+    fun ffmpegInfo(f: File): String {
+        if (!await()) return ""
+        val app = com.shekh.bddm.BDDMApp.instance
+        val bin = File(app.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        if (!bin.exists() || !f.isFile) return ""
+        val packages = File(File(app.noBackupFilesDir, "youtubedl-android"), "packages")
+        val libs = listOf("python", "ffmpeg", "aria2c").joinToString(":") { File(File(packages, it), "usr/lib").absolutePath }
+        return try {
+            val pb = ProcessBuilder(bin.absolutePath, "-hide_banner", "-nostdin", "-i", f.absolutePath).redirectErrorStream(true)
+            pb.environment()["LD_LIBRARY_PATH"] = libs
+            pb.environment()["TMPDIR"] = app.cacheDir.absolutePath
+            val p = pb.start()
+            val text = p.inputStream.bufferedReader().use { it.readText() }
+            if (!p.waitFor(60, TimeUnit.SECONDS)) { p.destroy(); "" } else text
+        } catch (_: Throwable) { "" }
+    }
+
+    /** Item 180: where ffmpeg writes its progress for [processId]'s job. */
+    fun mergeProgressFile(processId: String): File {
+        val dir = File(com.shekh.bddm.BDDMApp.instance.cacheDir, "bddm-merge").apply { mkdirs() }
+        return File(dir, processId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".progress")
     }
 
     fun cancel(processId: String) {
@@ -320,6 +352,7 @@ object YtDlp {
         title: String = "",
         limitBps: Long = 0,
         outputName: String = "",
+        mergeProgressFile: File? = null, // item 180: ffmpeg writes its merge progress here
         onProgress: (percent: Float, eta: Long, line: String) -> Unit,
     ): File {
         if (!await()) throw IllegalStateException(initError ?: "yt-dlp is not ready")
@@ -362,6 +395,12 @@ object YtDlp {
             // ffmpeg's command and its own stderr are printed only with --verbose (confirmed
             // on a forced merge failure). Cheap: no extra network, just more log lines.
             req.addOption("--verbose")
+            // Item 180: ffmpeg reports how far it is while joining/remuxing, into a file we read.
+            if (mergeProgressFile != null) {
+                mergeProgressFile.delete()
+                val a = MergeProgress.ytDlpArgs(mergeProgressFile)
+                if (a.size == 2) req.addOption(a[0], a[1])
+            }
             req.addOption("-f", EarlyDownload.selector(formatId))
             EarlyDownload.sortOrder(formatId)?.let { req.addOption("-S", it) }
         }

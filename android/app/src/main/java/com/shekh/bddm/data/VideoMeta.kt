@@ -20,6 +20,8 @@ object VideoMeta {
         if (running && !merging && v.speed > 0) append(sep).append(formatSpeed(v.speed))
         if (running && !merging && v.eta > 0) append(sep).append(formatEta(v.eta)).append(" left")
         if (v.message.isNotBlank()) append(sep).append(v.message)
+        // Item 180: how far the merge/remux is, when ffmpeg reports it.
+        if (running && merging && v.mergePercent >= 0f) append(" ").append(v.mergePercent.toInt()).append("%")
         if (v.status == "Done" && v.file.isNotBlank()) append(sep).append(v.file.substringAfterLast('/'))
     }
 

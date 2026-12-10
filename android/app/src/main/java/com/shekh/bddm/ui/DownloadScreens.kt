@@ -229,14 +229,16 @@ private fun VideoJobCard(
             StatusBadge(if (v.status == "Cancelled") "Error" else v.status)
         }
         Spacer(Modifier.height(8.dp))
-        if (v.active && v.percent <= 0f) {
+        // Item 180: while merging, the bar follows the merge when ffmpeg reports it.
+        val mergingKnown = v.active && MergeStatus.isMerging(v.message) && v.mergePercent >= 0f
+        if (v.active && v.percent <= 0f && !mergingKnown) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
                 color = AccentDark, trackColor = MaterialTheme.colorScheme.surfaceVariant, strokeCap = StrokeCap.Round,
             )
         } else {
             LinearProgressIndicator(
-                progress = { (v.percent / 100f).coerceIn(0f, 1f) },
+                progress = { ((if (mergingKnown) v.mergePercent else v.percent) / 100f).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
                 color = if (v.status == "Done") SuccessDark else AccentDark,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,

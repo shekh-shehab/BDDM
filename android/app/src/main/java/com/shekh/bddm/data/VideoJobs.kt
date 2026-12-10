@@ -35,6 +35,7 @@ data class VideoJob(
     val errorDetail: String = "",    // bug 156: last lines of the yt-dlp/ffmpeg error
     val titlePending: Boolean = false, // item 151: started before the title was known; renamed when it arrives
     val infoTitle: String = "",        // item 151: the real title once the video details arrived
+    val mergePercent: Float = -1f,     // item 180: progress of "Merging to MP4…", -1 = not known
 ) {
     val doneBytes: Long get() = if (total > 0) (total * percent / 100f).toLong() else 0
     val active get() = status == "Queued" || status == "Downloading"
