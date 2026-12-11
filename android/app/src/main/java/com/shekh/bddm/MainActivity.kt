@@ -47,6 +47,12 @@ class MainActivity : ComponentActivity() {
         setContent { AppRoot() }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Item 194: re-check for updates when the app comes back (at most once every 6 hours).
+        com.shekh.bddm.data.UpdateChecker.onAppVisible()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

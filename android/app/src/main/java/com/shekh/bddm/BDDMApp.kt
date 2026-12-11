@@ -63,6 +63,8 @@ class BDDMApp : Application() {
         if (s.contains("\"status\":\"Downloading\"") || s.contains("\"status\":\"Queued\"")) {
             com.shekh.bddm.data.Downloads.kick(this)
         }
+        // Item 194: look for a new Android release in the background (throttled, setting respected).
+        com.shekh.bddm.data.UpdateChecker.onAppVisible()
         adBlocker = AdBlocker(this, prefs)
         adBlocker.loadAsync()
         VideoJobs.init(this)

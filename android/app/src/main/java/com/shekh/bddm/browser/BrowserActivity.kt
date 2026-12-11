@@ -91,6 +91,12 @@ class BrowserActivity : ComponentActivity() {
     /** Item 150: bumped when a link from another app opened a tab, so the screen switches to it. */
     var linkOpenedTick by mutableStateOf(0)
 
+    override fun onResume() {
+        super.onResume()
+        // Item 194: re-check for updates when the browser comes back (at most once every 6 hours).
+        com.shekh.bddm.data.UpdateChecker.onAppVisible()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         if (isExternalManagerHandoff(intent)) setTheme(com.shekh.bddm.R.style.Theme_BDDM_Handoff)
         super.onCreate(savedInstanceState)

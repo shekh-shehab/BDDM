@@ -112,6 +112,40 @@ fun DownloadListScreen(
                 )
             }
         }
+        // Item 194: a new version found by the automatic check (also shown when notifications are off).
+        val update by UpdateChecker.banner.collectAsState()
+        update?.let { u ->
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            ) {
+                Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.SystemUpdate, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("BDDM ${u.version} is available", fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text("Tap Update to download and install it.", fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { UpdateChecker.dismiss(u.version) }) { Text("Dismiss") }
+                        Spacer(Modifier.width(4.dp))
+                        TextButton(onClick = {
+                            try {
+                                ctx.startActivity(
+                                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u.url))
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            } catch (_: Exception) {}
+                        }) { Text("Update", fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
         OutlinedTextField(
             value = query,
             onValueChange = {

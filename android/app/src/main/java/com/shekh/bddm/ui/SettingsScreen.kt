@@ -24,6 +24,7 @@ import com.shekh.bddm.data.AutoCleanAfter
 import com.shekh.bddm.data.DefaultBrowser
 import com.shekh.bddm.data.DefaultBrowserPolicy
 import com.shekh.bddm.data.OpenPolicy
+import com.shekh.bddm.data.UpdateChecker
 import com.shekh.bddm.data.YtDlp
 import org.json.JSONObject
 
@@ -229,6 +230,8 @@ fun SettingsScreen() {
                                 else -> "You're up to date"
                             }
                             updateUrl = apk
+                            // Item 194: a newer version found here also shows the Downloads banner.
+                            UpdateChecker.onManualResult(raw)
                             checking = false
                         }
                     }, enabled = !checking) { Text(if (checking) "Checking…" else "Check now") }

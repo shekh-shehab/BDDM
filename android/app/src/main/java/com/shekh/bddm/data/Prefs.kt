@@ -61,6 +61,27 @@ class Prefs(private val ctx: Context) {
         get() = sp.getBoolean("checkUpdates", true)
         set(v) { sp.edit().putBoolean("checkUpdates", v).apply() }
 
+    // Item 194: automatic update check memory.
+    var updateLastCheckMs: Long
+        get() = sp.getLong("updateLastCheckMs", 0L)
+        set(v) { sp.edit().putLong("updateLastCheckMs", v).apply() }
+
+    var updateNotifiedVersion: String
+        get() = sp.getString("updateNotifiedVersion", "") ?: ""
+        set(v) { sp.edit().putString("updateNotifiedVersion", v).apply() }
+
+    var updateDismissedVersion: String
+        get() = sp.getString("updateDismissedVersion", "") ?: ""
+        set(v) { sp.edit().putString("updateDismissedVersion", v).apply() }
+
+    var updateAvailableVersion: String
+        get() = sp.getString("updateAvailableVersion", "") ?: ""
+        set(v) { sp.edit().putString("updateAvailableVersion", v).apply() }
+
+    var updateAvailableUrl: String
+        get() = sp.getString("updateAvailableUrl", "") ?: ""
+        set(v) { sp.edit().putString("updateAvailableUrl", v).apply() }
+
     var siteAdblockOverrides: String
         get() = sp.getString("siteAdblock", "{}") ?: "{}"
         set(v) { sp.edit().putString("siteAdblock", v).apply() }
