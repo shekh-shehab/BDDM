@@ -398,7 +398,7 @@ fun BrowserRoot(act: BrowserActivity) {
     fun destroyTabView(id: String) {
         act.tabViews.remove(id)
         TabThumbs.delete(ctx, id)
-        MediaDetector.clear(id)
+        MediaDetector.release(id)
     }
 
     /** Item 128: close this tab and show the page that opened it, without reloading that page. */

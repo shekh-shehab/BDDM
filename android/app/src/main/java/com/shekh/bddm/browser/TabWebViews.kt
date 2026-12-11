@@ -173,6 +173,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (current()) act.ui.setAddress(url)
                 if (t.hasRealContent) t.userNavigated = true
                 MediaDetector.clear(tabId)
+                MediaDetector.pageStarted(tabId, url)
                 view?.evaluateJavascript("window.__bddmReset && window.__bddmReset();", null)
                 if (YtDlp.isSitePage(url) && MediaClassifier.isWatchPage(url)) {
                     MediaDetector.add(tabId, DetectedMedia(url, MediaKind.PAGE, MediaClassifier.titleFor(url, view?.title ?: ""), url, "spa"))
@@ -184,6 +185,9 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 ad.resetPageCount()
                 if (current()) act.ui.setBlocked(0)
                 val t = tab() ?: return
+                // Item 177: the page changed. Some navigations never show up as a main-frame request, and the
+                // address is already the new one when doUpdateVisitedHistory runs, so clear old-page items here.
+                if (url != null && url.startsWith("http")) MediaDetector.pageStarted(tabId, url)
                 if (url != null && url.startsWith("http")) {
                     t.url = url
                     if (current()) act.ui.setAddress(url)

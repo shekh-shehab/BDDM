@@ -54,7 +54,7 @@ class DetectBridge(
                     MediaDetector.add(tabId, DetectedMedia(url, MediaKind.EMBED, MediaClassifier.titleFor(url, title), page, "iframe"))
                 }
             }
-            "thumb" -> if (url.startsWith("http")) MediaDetector.setPageThumb(tabId, url)
+            "thumb" -> if (url.startsWith("http")) MediaDetector.setPageThumb(tabId, url, if (top && frame.startsWith("http")) frame else "")
             "video", "audio", "source" -> {
                 if (!url.startsWith("http") || isAdUrl(url)) return
                 val kind = MediaClassifier.classify(url)

@@ -184,6 +184,8 @@ object MediaDetector {
     fun add(tabId: String, item: DetectedMedia): Boolean {
         if (item.frameUrl.isNotBlank() || item.tabUrl.isNotBlank()) Referers.noteStream(item.url, item.frameUrl, item.tabUrl)
         synchronized(lock) {
+            // Item 177: a hit that still names a page this tab already left belongs to that old page.
+            if (PageScope.isFromLeftPage(tabPages[tabId], item)) return false
             val list = map.getOrPut(tabId) { ArrayList() }
             val k = MediaClassifier.key(item.url)
             val existing = list.indexOfFirst { MediaClassifier.key(it.url) == k }
@@ -260,13 +262,60 @@ object MediaDetector {
     }
 
     private val pageThumbs = HashMap<String, String>()
-    fun setPageThumb(tabId: String, url: String) { synchronized(lock) { pageThumbs[tabId] = url } }
+    private val pageThumbPages = HashMap<String, String>()
+    private val tabPages = HashMap<String, PageScope.State>()
+
+    /** [fromPage] is the page that reported the picture (blank = unknown). A page the tab already left is ignored. */
+    fun setPageThumb(tabId: String, url: String, fromPage: String = "") {
+        synchronized(lock) {
+            if (fromPage.isNotBlank() && PageScope.isLeft(tabPages[tabId], fromPage)) return
+            pageThumbs[tabId] = url
+            pageThumbPages[tabId] = fromPage
+        }
+    }
     fun pageThumb(tabId: String): String = synchronized(lock) { pageThumbs[tabId].orEmpty() }
 
     fun clear(tabId: String) {
         synchronized(lock) {
             pageThumbs.remove(tabId)
+            pageThumbPages.remove(tabId)
             if (map.remove(tabId) != null) publish()
+        }
+    }
+
+    /** The tab is gone: forget everything about it. */
+    fun release(tabId: String) {
+        synchronized(lock) { tabPages.remove(tabId) }
+        clear(tabId)
+    }
+
+    /**
+     * Item 177: the tab started loading [url]. Some navigations never reach shouldInterceptRequest as a
+     * main-frame request, and by the time doUpdateVisitedHistory runs the tab address is already the new one,
+     * so this is the one place that reliably knows the page changed. Everything that does not belong to the
+     * new page is dropped; anything already tied to the new page (a stream the new page preloaded just before
+     * the callback) stays. Returns true if the page changed.
+     */
+    fun pageStarted(tabId: String, url: String): Boolean {
+        val n = PageScope.normalize(url)
+        if (n.isEmpty()) return false
+        synchronized(lock) {
+            val st = tabPages.getOrPut(tabId) { PageScope.State() }
+            if (st.current == n) return false
+            val hadPage = st.current.isNotEmpty()
+            PageScope.enter(st, n)
+            // First page this tab has told us about: nothing in the list can be from an older page.
+            if (!hadPage) return true
+            val list = map[tabId]
+            if (list != null && list.removeAll { !PageScope.belongsTo(n, it) }) {
+                if (list.isEmpty()) map.remove(tabId)
+                publish()
+            }
+            val thumbFrom = pageThumbPages[tabId].orEmpty()
+            if (pageThumbs.containsKey(tabId) && (thumbFrom.isBlank() || PageScope.normalize(thumbFrom) != n)) {
+                pageThumbs.remove(tabId); pageThumbPages.remove(tabId)
+            }
+            return true
         }
     }
 
