@@ -75,6 +75,42 @@ fun DownloadListScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("BDDM", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+            // Item 192: clear every finished download off the list in one tap (files stay on the phone).
+            val finishedCount = remember(snap, allVideo) { ClearFinished.count(snap.jobs, allVideo) }
+            var confirmClear by remember { mutableStateOf(false) }
+            if (finishedCount > 0) {
+                Spacer(Modifier.weight(1f))
+                FilledTonalButton(
+                    onClick = { confirmClear = true },
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Outlined.CleaningServices, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Clear finished", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (confirmClear) {
+                AlertDialog(
+                    onDismissRequest = { confirmClear = false },
+                    icon = { Icon(Icons.Outlined.CleaningServices, null) },
+                    title = { Text("Clear finished downloads?") },
+                    text = {
+                        Text(
+                            if (finishedCount == 1) "The finished download will be removed from the list. The file saved on your phone stays."
+                            else "All $finishedCount finished downloads will be removed from the list. Files saved on your phone stay."
+                        )
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmClear = false
+                            ClearFinished.clearNow(snap.jobs, VideoJobs.jobs.value)
+                        }) { Text("Clear") }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+                )
+            }
         }
         OutlinedTextField(
             value = query,
