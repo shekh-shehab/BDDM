@@ -17,7 +17,7 @@ Target amd64-unicode
 !insertmacro WordFind
 
 !ifndef VERSION
-  !define VERSION "1.6.5"
+  !define VERSION "1.6.6"
 !endif
 !define APP "BDDM"
 !define APPNAME "BDDM Download Manager"

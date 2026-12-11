@@ -288,6 +288,7 @@
 <div class="topbar">
   <span id="yieldHint" title="BDDM is using less bandwidth so browsing and other apps stay quick.">Saving bandwidth</span>
   <div class="topbar-actions">
+    <button id="clearFinished" class="pill" title="Remove completed and failed downloads from the list. The saved files stay on this computer." disabled>Clear finished</button>
     <button id="openDir" class="pill" title="Open the downloads folder">Open folder</button>
     <button id="quitBtn" class="pill danger" title="Pause all downloads and close BDDM">Quit</button>
   </div>
@@ -679,6 +680,8 @@ function updateNavAndStats(jobs, groups) {
       if (typeof g.eta === "number" && g.eta > longestEta) longestEta = g.eta;
     }
   }
+  const clearBtn = $("clearFinished");
+  if (clearBtn) clearBtn.disabled = counts.done + counts.error === 0;
   const setCount = (id, n) => { const e = $(id); if (e) e.textContent = String(n); };
   setCount("navAll", counts.all);
   setCount("navActive", counts.active);
@@ -1561,6 +1564,19 @@ document.addEventListener("mousedown", (e) => {
   if (pop.contains(e.target) || (e.target.closest && e.target.closest("button.limit"))) return;
   closeSpeedPop();
 });
+
+// ---------- clear finished (item 193) ----------
+// Removes completed and failed downloads from the list only. Downloads that
+// are running, waiting or paused stay, and no file on disk is deleted.
+$("clearFinished").onclick = async () => {
+  const a = await confirmBox("Clear finished", "Remove all completed and failed downloads from the list? Downloads that are running, waiting or paused stay in the list. Your saved files are not deleted.", "Clear finished");
+  if (!a.ok) return;
+  try {
+    await api("/api/history/clear", {});
+    for (let i = 0; busy && i < 40; i++) await new Promise((r) => setTimeout(r, 50));
+    await refresh();
+  } catch (e) { toast("Could not clear the list", e.message, "bad"); }
+};
 
 // ---------- quit ----------
 $("quitBtn").onclick = async () => {
