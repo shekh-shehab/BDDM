@@ -528,6 +528,7 @@ fun BrowserRoot(act: BrowserActivity) {
     act.ui.considerOpen = { fromId, u -> considerOpen(u, fromId) }
     act.ui.onDownload = { id -> closeDownloadPopup(id) }
     act.ui.onPopupCreated = { id -> showTab(id) }
+    act.ui.onCloseWindow = { id -> closeTabAndReturnToOpener(id) }
     act.ui.onLongPress = { t -> longPress = t }
     act.ui.onFullscreen = { fullscreenTick++ }
     var canGoBack by remember { mutableStateOf(false) }

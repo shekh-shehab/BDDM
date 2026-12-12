@@ -15,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.shekh.bddm.BDDMApp
 import com.shekh.bddm.data.AdBlocker
+import com.shekh.bddm.data.AuthFlow
 import com.shekh.bddm.data.BrowserAuth
 import com.shekh.bddm.data.DetectedMedia
 import com.shekh.bddm.data.DownloadTabPolicy
@@ -79,6 +80,8 @@ class BrowserUi {
     var onLongPress: (LongPressTarget) -> Unit = {}
     /** Item 124: page-load progress (0-100) of a tab. */
     var setProgress: (tabId: String, progress: Int) -> Unit = { _, _ -> }
+    /** Item 195: a popup tab called window.close(); close it and show the page that opened it. */
+    var onCloseWindow: (tabId: String) -> Unit = {}
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -238,9 +241,9 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (request?.isForMainFrame != true) return false
                 if (act.trustedLoad) return false
                 val t = tab() ?: return false
-                val toHost = OpenPolicy.normalize(AdBlocker.hostOf(u))
-                val fromHost = OpenPolicy.normalize(AdBlocker.hostOf(t.url))
-                if (toHost == null || fromHost == null || OpenPolicy.sameSite(fromHost, toHost)) return false
+                // Item 195: sign-in hops (site -> Google/Apple/Firebase handler -> back) stay in this tab, so the
+                // handler finds the sessionStorage state it saved and the popup can still reach its opener.
+                if (!AuthFlow.movesToNewTab(t.url, u)) return false
                 view?.post { act.ui.considerOpen(tabId, u) }
                 return true
             }
@@ -262,6 +265,12 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 resultMsg.sendToTarget()
                 view?.post { act.ui.onPopupCreated(child.id) }
                 return true
+            }
+            // Item 195: a page closes its own popup with window.close() (Firebase/Google sign-in does this when done).
+            override fun onCloseWindow(window: WebView?) {
+                val t = tab() ?: return
+                if (!t.openedAsPopup || t.openerId == null) return
+                window?.post { act.ui.onCloseWindow(tabId) }
             }
             // Item 169: let websites open the system file/photo picker for uploads.
             override fun onShowFileChooser(
