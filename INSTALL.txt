@@ -1,4 +1,4 @@
-BDDM 1.6.6 - installing on a Windows computer
+BDDM 1.6.7 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,7 +92,19 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.6
+3. What is new in 1.6.7
+-----------------------
+Fixed: on Windows, new versions of Chrome, Edge and Brave encrypt their
+cookies, so video downloads and video details could fail with
+"Failed to decrypt with DPAPI" when "Use cookies from" was set to one of
+those browsers. BDDM now tries again without reading the browser's
+cookies (the cookies sent by the BDDM extension are still used). If the
+site then needs you to be signed in, BDDM explains what to do.
+
+The browser extension is 1.6.7. In Chrome, Edge and Brave open the
+extensions page and press Reload on the BDDM extension.
+
+3a. What is new in 1.6.6
 -----------------------
 New "Clear finished" button at the top of the BDDM window. It removes all
 completed and failed downloads from the list in one click. BDDM asks you
@@ -102,7 +114,7 @@ the list, and your saved files are not deleted.
 The browser extension is 1.6.6. In Chrome, Edge and Brave open the
 extensions page and press Reload on the BDDM extension.
 
-3a. What is new in 1.6.5
+3b. What is new in 1.6.5
 -----------------------
 Instagram archived stories download as the full video with sound. In
 1.6.4 the download could fail with "the video was downloaded, but BDDM
@@ -115,7 +127,7 @@ A failed download no longer shows "Parts: 0 done, 8 waiting" next to
 The browser extension is 1.6.5. In Chrome, Edge and Brave open the
 extensions page and press Reload on the BDDM extension.
 
-3b. What was new in 1.6.4
+3c. What was new in 1.6.4
 -------------------------
 Instagram stories: on an Instagram story page, including your story
 archive (instagram.com/stories/archive/...), the "Download with BDDM"
@@ -135,7 +147,7 @@ tries again without them.
 The browser extension is 1.6.4. In Chrome, Edge and Brave open the
 extensions page and press Reload on the BDDM extension.
 
-3c. What was new in 1.6.3
+3d. What was new in 1.6.3
 -------------------------
 Magnet links open in BDDM. Install 1.6.3 and click a magnet link on a
 website: the BDDM "Add torrent" window opens, where you choose the files
@@ -150,7 +162,7 @@ BDDM extension (or load the folder again). If BDDM is not running, the
 browser handles the link as before. Hold Alt while clicking to leave a
 magnet link to the browser.
 
-3d. What was new in 1.6.2
+3e. What was new in 1.6.2
 -------------------------
 Folders you choose are for one file only. When you pick another folder
 in the "Download File Info" window (or the Download Video, profile or
@@ -161,12 +173,12 @@ by default) under "Save to". A folder saved earlier for a file type
 (for example Video = Desktop) stays until you change it in Settings >
 "Folders by file type", or tick the checkbox with another folder.
 
-3e. What was new in 1.6.1
+3f. What was new in 1.6.1
 -------------------------
 Cleaner app icon: the BDDM text is gone from the icon, and the shield
 and arrow are bigger.
 
-3f. What was new in 1.6.0
+3g. What was new in 1.6.0
 -------------------------
 Torrents grew up. Open a torrent's Details (the new button on its row)
 to see everything about it, and choose more before and during the

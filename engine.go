@@ -329,6 +329,10 @@ type Job struct {
 	// chosen in Settings ("Use cookies from"); later runs of this job skip
 	// that browser and use only the cookies the extension sent (item 189).
 	noBrowserCookies atomic.Bool
+	// browserCookiesEncrypted: the browser's cookies could not be decrypted
+	// (Windows App-Bound Encryption); a later sign-in failure of this job
+	// is explained with that reason (item 198).
+	browserCookiesEncrypted atomic.Bool
 
 	// Torrents (runtime only; see torrent.go).
 	th                 torrentHandle // the live torrent, if any

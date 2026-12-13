@@ -56,6 +56,9 @@ func code(c ...string) func(string) bool {
 const fixRetry = "Click Retry. BDDM continues where it stopped."
 
 var errorHelps = []errorHelp{
+	// Item 198: Windows encrypts the cookies of Chrome, Edge and Brave.
+	{has("failed to decrypt with dpapi", "issues/10927", "app-bound", "encrypt their cookies on windows"), "",
+		"Start the download from the browser with the BDDM extension, or set Settings > Video tools > \"Use cookies from\" to Firefox or Off, then click Retry."},
 	{has("checksum mismatch"), "The downloaded file does not match its checksum.",
 		"Make sure the checksum is for this exact file and version. The file was kept so you can decide; delete it and download again if you do not trust it."},
 	{has("not enough free space", "no space left", "disk full", "there is not enough space"), "There is not enough free space on the disk.",

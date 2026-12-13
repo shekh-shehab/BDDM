@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -452,6 +453,8 @@ func friendlyProfileError(site, msg string, fromPage bool) string {
 		tail = " Make sure you are signed in on the page and the media is visible there, then try again."
 	}
 	switch {
+	case isBrowserCookieDPAPI(msg) || strings.Contains(msg, msgBrowserCookiesEncrypted):
+		return msgBrowserCookiesEncryptedHelp()
 	case strings.Contains(low, "403") || strings.Contains(low, "forbidden") || strings.Contains(low, "401"):
 		return "The site refused BDDM (HTTP 403 Forbidden) when it asked for this profile." + tail
 	case strings.Contains(low, "login") || strings.Contains(low, "log in") || strings.Contains(low, "sign in") ||
@@ -541,6 +544,19 @@ func toolJob(req AddRequest) *Job {
 
 func (m *Manager) listYtdlp(ctx context.Context, req AddRequest) ([]MediaItem, error) {
 	j := toolJob(req)
+	items, err := m.listYtdlpOnce(ctx, j, req)
+	if err != nil && skipBrowserCookies(j, err.Error()) {
+		// The browser's cookies could not be read (open, or encrypted on
+		// Windows): list again with only the cookies the extension sent.
+		items, err = m.listYtdlpOnce(ctx, j, req)
+	}
+	if err != nil && j.browserCookiesEncrypted.Load() && (isBrowserCookieDPAPI(err.Error()) || signInNeeded(err.Error())) {
+		err = errors.New(msgBrowserCookiesEncryptedHelp())
+	}
+	return items, err
+}
+
+func (m *Manager) listYtdlpOnce(ctx context.Context, j *Job, req AddRequest) ([]MediaItem, error) {
 	args, done := m.baseArgs(j)
 	defer done()
 	args = append(args, "-J", "--flat-playlist", "--yes-playlist", "--playlist-end", strconv.Itoa(profileMaxPosts), "--", req.URL)
@@ -610,7 +626,7 @@ func ytdlpThumb(d map[string]any) string {
 }
 
 // galleryDLArgs are the options of a gallery-dl listing run.
-func (m *Manager) galleryDLArgs(req AddRequest, cookieFile string) []string {
+func (m *Manager) galleryDLArgs(req AddRequest, cookieFile string, skipBrowser bool) []string {
 	args := []string{"--config-ignore", "-J", "--post-range", "1-" + strconv.Itoa(profileMaxPosts),
 		"-o", "output.mode=null", "-o", "output.progress=false"}
 	if req.UserAgent != "" {
@@ -621,7 +637,7 @@ func (m *Manager) galleryDLArgs(req AddRequest, cookieFile string) []string {
 	}
 	if cookieFile != "" {
 		args = append(args, "--cookies", cookieFile)
-	} else if b, _ := cookiesBrowser.Load().(string); b != "" {
+	} else if b, _ := cookiesBrowser.Load().(string); b != "" && !skipBrowser {
 		args = append(args, "--cookies-from-browser", b)
 	}
 	return append(args, "--", req.URL)
@@ -636,7 +652,31 @@ func (m *Manager) listGalleryDL(ctx context.Context, exe string, req AddRequest,
 		}
 	}
 	defer remove()
-	cmd := exec.CommandContext(ctx, exe, m.galleryDLArgs(req, cookieFile)...)
+	items, limited, err := m.listGalleryDLOnce(ctx, exe, req, site, cookieFile, false)
+	if len(items) > 0 || err == nil || cookieFile != "" || !isBrowserCookieError(err.Error()) {
+		return items, limited, err
+	}
+	if b, _ := cookiesBrowser.Load().(string); b == "" {
+		return items, limited, err
+	}
+	// gallery-dl could not read the browser's cookies (open, or encrypted
+	// on Windows): list again without them (item 198).
+	encrypted := isBrowserCookieDPAPI(err.Error())
+	log.Printf("[profile] gallery-dl could not read the browser's cookies; trying again without them")
+	items, limited, err2 := m.listGalleryDLOnce(ctx, exe, req, site, cookieFile, true)
+	if len(items) > 0 {
+		return items, limited, nil
+	}
+	if err2 != nil && (isBrowserCookieDPAPI(err2.Error()) || (encrypted && signInNeeded(err2.Error()))) {
+		err2 = errors.New(msgBrowserCookiesEncryptedHelp())
+	}
+	return items, limited, err2
+}
+
+// listGalleryDLOnce runs gallery-dl once. The error keeps the tool's own
+// text (stderr and the JSON error), so cookie errors can be recognised.
+func (m *Manager) listGalleryDLOnce(ctx context.Context, exe string, req AddRequest, site, cookieFile string, skipBrowser bool) ([]MediaItem, bool, error) {
+	cmd := exec.CommandContext(ctx, exe, m.galleryDLArgs(req, cookieFile, skipBrowser)...)
 	prepareProc(cmd)
 	cmd.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
 	cmd.Cancel = func() error { killTree(cmd); return nil }
@@ -649,6 +689,10 @@ func (m *Manager) listGalleryDL(ctx context.Context, exe string, req AddRequest,
 		return items, limited, nil
 	}
 	if gerr != nil {
+		// Keep stderr too: a cookie error may only be printed there.
+		if isBrowserCookieError(stderr.String()) && !isBrowserCookieError(gerr.Error()) {
+			return nil, false, errors.New(strings.TrimSpace(gerr.Error() + " " + lastErrorLine(stderr.String())))
+		}
 		return nil, false, gerr
 	}
 	if err != nil {

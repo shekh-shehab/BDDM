@@ -481,6 +481,11 @@ func lockedCookieBrowser(b string) bool {
 // cookies (the browser was open) and the run without them failed too.
 const msgBrowserCookiesLocked = "BDDM could not read the browser's cookies because the browser is open."
 
+// msgBrowserCookiesEncrypted: shown when yt-dlp could not decrypt the
+// browser's cookies (Windows App-Bound Encryption, yt-dlp issue 10927) and
+// the run without them failed too (item 198).
+const msgBrowserCookiesEncrypted = "BDDM could not read the browser's cookies because Chrome, Edge and Brave encrypt their cookies on Windows."
+
 // isBrowserCookieLock: yt-dlp stopped because it could not copy the cookie
 // database of the browser chosen in "Use cookies from".
 func isBrowserCookieLock(msg string) bool {
@@ -489,16 +494,62 @@ func isBrowserCookieLock(msg string) bool {
 		strings.Contains(msg, msgBrowserCookiesLocked)
 }
 
+// isBrowserCookieDPAPI: yt-dlp (or gallery-dl) could not decrypt the cookies
+// of the browser chosen in "Use cookies from". On Windows, new versions of
+// Chrome, Edge and Brave lock their cookies with App-Bound Encryption, so
+// yt-dlp stops with "Failed to decrypt with DPAPI" (yt-dlp issue 10927),
+// whether or not the browser is open.
+func isBrowserCookieDPAPI(msg string) bool {
+	low := strings.ToLower(msg)
+	return (strings.Contains(low, "dpapi") && strings.Contains(low, "decrypt")) ||
+		strings.Contains(low, "app-bound") || strings.Contains(low, "app bound encryption") ||
+		strings.Contains(low, "issues/10927") ||
+		strings.Contains(low, "encrypt their cookies on windows")
+}
+
+// isBrowserCookieError: yt-dlp could not read the chosen browser's cookies,
+// because the browser is open or because they are encrypted.
+func isBrowserCookieError(msg string) bool {
+	return isBrowserCookieLock(msg) || isBrowserCookieDPAPI(msg)
+}
+
+// msgBrowserCookiesEncryptedHelp: the message for the user, naming the
+// chosen browser when it is known. It starts with
+// msgBrowserCookiesEncrypted, so it is recognised again later.
+func msgBrowserCookiesEncryptedHelp() string {
+	msg := msgBrowserCookiesEncrypted
+	if b, _ := cookiesBrowser.Load().(string); lockedCookieBrowser(b) {
+		msg = "BDDM could not read " + browserName(b) + "'s cookies because Chrome, Edge and Brave encrypt their cookies on Windows."
+	}
+	return msg + " Start the download from the browser with the BDDM extension, or set BDDM Settings > Video tools > \"Use cookies from\" to Firefox or Off, then press Try again."
+}
+
+// signInNeeded: the site refused because it wants a signed-in user.
+func signInNeeded(msg string) bool {
+	low := strings.ToLower(msg)
+	for _, w := range []string{"login", "log in", "sign in", "signed in", "cookies", "members-only", "confirm your age", "age-restricted", "not a bot"} {
+		if strings.Contains(low, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // skipBrowserCookies: after a cookie-database error, the next runs of the
 // job do without "Use cookies from". Reports whether a retry makes sense.
 func skipBrowserCookies(j *Job, msg string) bool {
-	if !isBrowserCookieLock(msg) || j.noBrowserCookies.Load() {
+	if !isBrowserCookieError(msg) || j.noBrowserCookies.Load() {
 		return false
 	}
 	if b, _ := cookiesBrowser.Load().(string); b == "" {
 		return false
 	}
 	j.noBrowserCookies.Store(true)
+	if isBrowserCookieDPAPI(msg) {
+		j.browserCookiesEncrypted.Store(true)
+		log.Printf("[%s] yt-dlp could not decrypt the browser's cookies (Windows encryption); trying again without them", j.Name)
+		return true
+	}
 	log.Printf("[%s] yt-dlp could not read the browser's cookies (browser open); trying again without them", j.Name)
 	return true
 }
@@ -824,6 +875,13 @@ var httpDeniedRe = regexp.MustCompile(`(?i)http error (401|403|404|410)`)
 // friendlyJobError: like friendlyVideoError, and for stream links a refused
 // link most likely means it expired.
 func friendlyJobError(j *Job, msg string) string {
+	// The browser's cookies were encrypted and the run without them failed
+	// because the site wants a sign-in (or failed on the cookies again):
+	// say why BDDM had no sign-in and what to do (item 198).
+	if j != nil && j.browserCookiesEncrypted.Load() && !isBrowserCookieLock(msg) &&
+		(isBrowserCookieDPAPI(msg) || signInNeeded(msg) || httpDeniedRe.MatchString(msg) && !isStreamJob(j)) {
+		return msgBrowserCookiesEncryptedHelp()
+	}
 	if m := httpDeniedRe.FindStringSubmatch(msg); m != nil && (m[1] == "401" || m[1] == "403") {
 		return msgStreamRefused // explainError adds what to do
 	}
@@ -849,6 +907,8 @@ func friendlyVideoError(msg string) string {
 			return "YouTube still asks to confirm you are not a bot. Open YouTube in " + browserName(b) + ", make sure you are signed in, close that browser fully, then press Try again."
 		}
 		return "YouTube asks to confirm you are not a bot. Fix: in BDDM Settings > Video tools, set \"Use cookies from\" to Firefox (be signed in to YouTube there), then press Try again."
+	case isBrowserCookieDPAPI(msg):
+		return msgBrowserCookiesEncryptedHelp()
 	case isBrowserCookieLock(msg):
 		b := "the browser"
 		if c, _ := cookiesBrowser.Load().(string); c != "" {
