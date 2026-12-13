@@ -15,6 +15,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.shekh.bddm.BDDMApp
 import com.shekh.bddm.data.AdBlocker
+import com.shekh.bddm.data.AppLinkOutcome
+import com.shekh.bddm.data.AppLinks
 import com.shekh.bddm.data.AuthFlow
 import com.shekh.bddm.data.BrowserAuth
 import com.shekh.bddm.data.DetectedMedia
@@ -233,11 +235,26 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                     if (bmp != null) TabThumbs.saveThumb(act, tabId, bmp)
                 }, 400)
             }
+            private fun openAppLink(view: WebView?, link: com.shekh.bddm.data.AppLink) {
+                when (val r = AppLinkLauncher.launch(act, link)) {
+                    is AppLinkOutcome.LoadPage -> { act.trustedLoad = true; view?.loadUrl(r.url) }
+                    is AppLinkOutcome.PlayStoreWeb -> { act.trustedLoad = true; view?.loadUrl(r.url) }
+                    else -> {}
+                }
+            }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
                 if (u.startsWith("blob:") || u.startsWith("data:") ||
                     u.startsWith("about:") || u.startsWith("javascript:")) return false
-                if (!u.startsWith("http")) return true
+                if (!u.startsWith("http")) {
+                    // Item 197: hand app links ("Open in app", intent://, custom schemes) to the installed app instead
+                    // of swallowing them, which made pages fall back to the Play Store. Everything else is still dropped.
+                    val link = AppLinks.parse(u, act.packageName)
+                    if (link != null && AppLinks.mayLaunch(request?.hasGesture() == true, request?.isRedirect == true, request?.isForMainFrame == true)) {
+                        view?.post { openAppLink(view, link) }
+                    }
+                    return true
+                }
                 if (request?.isForMainFrame != true) return false
                 if (act.trustedLoad) return false
                 val t = tab() ?: return false
