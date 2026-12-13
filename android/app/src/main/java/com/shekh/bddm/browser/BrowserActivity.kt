@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -55,6 +56,9 @@ import com.shekh.bddm.ShareActivity
 import com.shekh.bddm.data.*
 import com.shekh.bddm.service.DownloadService
 import com.shekh.bddm.ui.BDDMTheme
+import com.shekh.bddm.ui.QrScannerDialog
+import com.shekh.bddm.data.QrAction
+import com.shekh.bddm.data.QrResultParser
 import com.shekh.bddm.ui.ConfirmQueueSheet
 import com.shekh.bddm.ui.MutedDark
 import com.shekh.bddm.ui.SuccessDark
@@ -335,6 +339,9 @@ fun BrowserRoot(act: BrowserActivity) {
     var snack by remember { mutableStateOf<String?>(null) }
     var fullscreenTick by remember { mutableStateOf(0) }
     var showMenu by remember { mutableStateOf(false) }
+    // Item 196: QR code scanner (address bar and menu) and its result dialog for non-links.
+    var showQr by remember { mutableStateOf(false) }
+    var qrResult by remember { mutableStateOf<QrAction?>(null) }
     var showBookmarks by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -679,6 +686,20 @@ fun BrowserRoot(act: BrowserActivity) {
                                 )
                             }
                         }
+                        // Item 196: QR scanner button, only while editing the address or on a new tab / home page.
+                        val onStartPage = !tab.url.startsWith("http") || tab.url == AddressDisplay.homeUrl(prefs.searchEngine)
+                        if (showFull || onStartPage) {
+                            Box(
+                                Modifier.size(38.dp).clip(CircleShape).clickable {
+                                    focusManager.clearFocus()
+                                    keyboard?.hide()
+                                    showQr = true
+                                },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.QrCodeScanner, "Scan QR code", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         // Item 146: BDDM's own download catcher, with the number of items found on this page.
                         Box(
                             Modifier.size(38.dp).clip(CircleShape)
@@ -786,6 +807,11 @@ fun BrowserRoot(act: BrowserActivity) {
                                     leadingIcon = { Icon(Icons.Default.Download, null) },
                                     onClick = { showMenu = false; openDownloads(act) },
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Scan QR code") },
+                                    leadingIcon = { Icon(Icons.Default.QrCodeScanner, null) },
+                                    onClick = { showMenu = false; showQr = true },
+                                )
                                 HorizontalDivider()
                                 DropdownMenuItem(text = { Text("New tab") }, onClick = {
                                     showMenu = false; store.addTab(); idx = store.currentIndex(); address = ""; tabTick++
@@ -835,6 +861,36 @@ fun BrowserRoot(act: BrowserActivity) {
                     }
                 }
             }
+        }
+        if (showQr) {
+            QrScannerDialog(
+                onText = { raw ->
+                    showQr = false
+                    when (val a = QrResultParser.parse(raw)) {
+                        is QrAction.Open -> load(a.url)
+                        QrAction.Empty -> snack = "This QR code is empty."
+                        else -> qrResult = a
+                    }
+                },
+                onClose = { showQr = false },
+                hint = "Point the camera at a QR code. Links open in this tab.",
+                reason = "BDDM uses the camera only to read QR codes.",
+                allowPickImage = true,
+            )
+        }
+        qrResult?.let { r ->
+            QrResultDialog(
+                result = r,
+                onDismiss = { qrResult = null },
+                onCopy = { value ->
+                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("QR code", value))
+                    qrResult = null
+                    snack = "Copied."
+                },
+                onSearch = { q -> qrResult = null; load(prefs.searchEngine + android.net.Uri.encode(q)) },
+                onOpen = { u -> qrResult = null; load(u) },
+            )
         }
         if (showDetected) {
             LaunchedEffect(detected) { MediaEnricher.enrichAll(scope, tab.id, detected) }
@@ -1225,3 +1281,55 @@ private suspend fun findVideosOnPage(pageUrl: String, pageTitle: String): Boolea
 
 /** View id of the frame that holds the current tab's WebView inside the pull-to-refresh layout. */
 private const val R_ID_WEB_FRAME = 0x0B0D0126
+
+/** Item 196: what a scanned QR code holds when it is not a web address to open right away. */
+@Composable
+private fun QrResultDialog(
+    result: QrAction,
+    onDismiss: () -> Unit,
+    onCopy: (String) -> Unit,
+    onSearch: (String) -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    val blocked = result as? QrAction.Blocked
+    val text = result as? QrAction.Text
+    val shown = blocked?.text ?: text?.text ?: return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(if (blocked != null) Icons.Default.GppBad else Icons.Default.QrCodeScanner, null) },
+        title = { Text(if (blocked != null) "Link not opened" else text!!.kind) },
+        text = {
+            Column {
+                if (blocked != null) {
+                    Text("For your safety, BDDM does not open \"" + blocked.scheme + ":\" links from a QR code.",
+                        fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(shown, fontSize = 14.sp,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                                .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(12.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val link = text?.link
+            when {
+                link != null -> TextButton(onClick = { onOpen(link) }) { Text("Open link") }
+                text != null && text.kind == QrResultParser.KIND_TEXT -> TextButton(onClick = { onSearch(text.text) }) { Text("Search") }
+                else -> TextButton(onClick = onDismiss) { Text("Close") }
+            }
+        },
+        dismissButton = {
+            Row {
+                val wifiPass = text != null && text.kind == QrResultParser.KIND_WIFI && text.text.contains("Password: ")
+                TextButton(onClick = { onCopy(text?.copyValue ?: shown) }) { Text(if (wifiPass) "Copy password" else "Copy") }
+                if (text?.link != null && text.kind == QrResultParser.KIND_TEXT) {
+                    TextButton(onClick = { onSearch(text.text) }) { Text("Search") }
+                }
+            }
+        },
+    )
+}
