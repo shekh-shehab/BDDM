@@ -40,6 +40,16 @@ import com.shekh.bddm.data.TabThumbs
 class TabWebViews {
     private val views = LinkedHashMap<String, WebView>()
 
+    companion object {
+        /** Item 199: when the user last tapped something that navigated each tab (elapsedRealtime, ms). */
+        private val lastGesture = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        fun markGesture(tabId: String) { lastGesture[tabId] = android.os.SystemClock.elapsedRealtime() }
+        fun msSinceGesture(tabId: String): Long =
+            lastGesture[tabId]?.let { android.os.SystemClock.elapsedRealtime() - it } ?: -1
+        /** One tap opens at most one app, so a page cannot keep relaunching apps from the same tap. */
+        fun consumeGesture(tabId: String) { lastGesture.remove(tabId) }
+    }
+
     fun get(id: String): WebView? = views[id]
 
     fun obtain(act: BrowserActivity, context: android.content.Context, tabId: String, loadUrl: Boolean, url: String = ""): WebView {
@@ -54,6 +64,7 @@ class TabWebViews {
     }
 
     fun remove(id: String) {
+        lastGesture.remove(id)
         val wv = views.remove(id) ?: return
         (wv.parent as? ViewGroup)?.removeView(wv)
         try {
@@ -186,6 +197,15 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 view?.postDelayed({ MediaHooks.rescan(view) }, 1200)
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                // Item 199: a popup tab's first page does not always pass through shouldOverrideUrlLoading, so a
+                // deep-link service link (reddit.onelink.me) is caught here too, before its 301 to the Play Store.
+                if (url != null && AppLinks.isDeepLinkHost(url) &&
+                    handOffDeepLink(url, TabWebViews.msSinceGesture(tabId) in 0..AppLinks.GESTURE_WINDOW_MS)
+                ) {
+                    view?.stopLoading()
+                    view?.post { closeIfEmptyPopup() }
+                    return
+                }
                 view?.post { act.ui.onHistoryChanged() }
                 ad.resetPageCount()
                 if (current()) act.ui.setBlocked(0)
@@ -239,8 +259,29 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 when (val r = AppLinkLauncher.launch(act, link)) {
                     is AppLinkOutcome.LoadPage -> { act.trustedLoad = true; view?.loadUrl(r.url) }
                     is AppLinkOutcome.PlayStoreWeb -> { act.trustedLoad = true; view?.loadUrl(r.url) }
+                    is AppLinkOutcome.Launched, is AppLinkOutcome.PlayStoreApp -> { TabWebViews.consumeGesture(tabId); closeIfEmptyPopup() }
                     else -> {}
                 }
+            }
+            /** Item 199: a popup tab that only existed to reach an app (it never showed a page) is closed again. */
+            private fun closeIfEmptyPopup() {
+                val t = tab() ?: return
+                if (t.openedAsPopup && t.openerId != null && !t.hasRealContent) act.ui.onCloseWindow(tabId)
+            }
+            private fun mayOpenApp(request: WebResourceRequest?): Boolean = AppLinks.mayLaunch(
+                request?.hasGesture() == true, request?.isRedirect == true, request?.isForMainFrame == true,
+                TabWebViews.msSinceGesture(tabId),
+            )
+            /**
+             * Item 199: an https link of a deep-link service (reddit.onelink.me, *.app.link, *.page.link, ...) is
+             * handed to the installed app that claims it, the way Chrome does. Returns true when an app took it.
+             */
+            private fun handOffDeepLink(u: String, allowed: Boolean): Boolean {
+                if (!allowed) return false
+                val link = AppLinks.webAppLink(u) ?: return false
+                if (AppLinkLauncher.launch(act, link) != AppLinkOutcome.Launched) return false
+                TabWebViews.consumeGesture(tabId)
+                return true
             }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
@@ -249,13 +290,19 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (!u.startsWith("http")) {
                     // Item 197: hand app links ("Open in app", intent://, custom schemes) to the installed app instead
                     // of swallowing them, which made pages fall back to the Play Store. Everything else is still dropped.
+                    // Item 199: also allowed when the page hands over by script shortly after the tap that opened it.
                     val link = AppLinks.parse(u, act.packageName)
-                    if (link != null && AppLinks.mayLaunch(request?.hasGesture() == true, request?.isRedirect == true, request?.isForMainFrame == true)) {
+                    if (link != null && mayOpenApp(request)) {
                         view?.post { openAppLink(view, link) }
                     }
                     return true
                 }
                 if (request?.isForMainFrame != true) return false
+                if (request?.hasGesture() == true) TabWebViews.markGesture(tabId)
+                if (AppLinks.isDeepLinkHost(u) && handOffDeepLink(u, mayOpenApp(request))) {
+                    view?.post { closeIfEmptyPopup() }
+                    return true
+                }
                 if (act.trustedLoad) return false
                 val t = tab() ?: return false
                 // Item 195: sign-in hops (site -> Google/Apple/Firebase handler -> back) stay in this tab, so the
@@ -277,6 +324,8 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                     openedAsPopup = true,
                 )
                 val childWv = act.tabViews.obtain(act, act, child.id, loadUrl = false)
+                // Item 199: the tap that opened the popup may let its page hand over to an app.
+                if (isUserGesture) TabWebViews.markGesture(child.id)
                 val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
                 transport.webView = childWv
                 resultMsg.sendToTarget()

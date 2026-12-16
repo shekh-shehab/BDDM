@@ -23,6 +23,12 @@ data class AppLink(
     val fallbackUrl: String?,
     /** True for `intent://` links, false for a plain custom scheme link. */
     val fromIntentUri: Boolean,
+    /**
+     * Item 199: an https link of a deep-link service (AppsFlyer OneLink, Branch, Firebase Dynamic Links, Adjust,
+     * Singular). It may only be handed to an installed app that is not a browser; when no such app takes it, the
+     * page simply keeps loading in the tab.
+     */
+    val requireNonBrowser: Boolean = false,
 )
 
 sealed class AppLinkOutcome {
@@ -62,9 +68,51 @@ object AppLinks {
         return if (schemeRe.matches(s)) s.lowercase() else null
     }
 
-    /** An app-link attempt is only allowed after a tap, or while following a redirect that started with one. */
-    fun mayLaunch(hasGesture: Boolean, isRedirect: Boolean, isMainFrame: Boolean): Boolean =
-        hasGesture || (isRedirect && isMainFrame)
+    /**
+     * An app-link attempt is only allowed after a tap, while following a redirect that started with one, or
+     * (item 199) when the page hands over by script shortly after the tap that opened it ([msSinceGesture] is the
+     * time since that tap in this tab, or a negative value when there was none). Landing pages of deep-link services
+     * do this: they load, then set location to an intent:// or app scheme link without a new tap.
+     */
+    fun mayLaunch(hasGesture: Boolean, isRedirect: Boolean, isMainFrame: Boolean, msSinceGesture: Long = -1): Boolean =
+        hasGesture || (isRedirect && isMainFrame) || (msSinceGesture in 0..GESTURE_WINDOW_MS)
+
+    /** Item 199: how long after a tap a page may still hand over to an app by script or a late redirect. */
+    const val GESTURE_WINDOW_MS = 8_000L
+
+    /**
+     * Item 199: hosts of deep-link redirect services. In Chrome, Android opens these links straight in the app that
+     * claims them (verified App Links), so the web page behind them is only a fallback: reddit.onelink.me answers a
+     * page load with a 301 to market://details?id=com.reddit.frontpage, so a WebView that loads it never reaches the
+     * installed app.
+     */
+    private val deepLinkHostSuffixes = listOf(
+        "onelink.me",              // AppsFlyer OneLink
+        "app.link", "test-app.link", "bnc.lt", // Branch
+        "page.link", "app.goo.gl", // Firebase Dynamic Links
+        "adj.st", "go.link", "app.adjust.com", "app.adjust.net.in", "app.adjust.world", // Adjust
+        "sng.link",                // Singular
+    )
+
+    fun hostOf(url: String): String? {
+        if (!isWeb(url)) return null
+        val rest = url.trim().substringAfter("://", "")
+        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        val host = authority.substringAfterLast('@').substringBefore(':').lowercase().trimEnd('.')
+        return host.ifEmpty { null }
+    }
+
+    fun isDeepLinkHost(url: String): Boolean {
+        val h = hostOf(url) ?: return false
+        return deepLinkHostSuffixes.any { h == it || h.endsWith(".$it") }
+    }
+
+    /** Item 199: the app hand-off for an https deep-link service link, or null for any other link. */
+    fun webAppLink(url: String): AppLink? {
+        if (!isDeepLinkHost(url) || url.length > MAX_LEN) return null
+        return AppLink(uri = url.trim(), action = ACTION_VIEW, pkg = null, extras = emptyMap(), fallbackUrl = null,
+            fromIntentUri = false, requireNonBrowser = true)
+    }
 
     /**
      * Turns a non-http link into something safe to start, or null when it must not be started.
@@ -75,6 +123,7 @@ object AppLinks {
         val scheme = schemeOf(t) ?: return null
         if (scheme == "http" || scheme == "https") return null
         if (scheme == "intent") return parseIntentUri(t, ownPackage)
+        if (scheme == "android-app") return parseAndroidAppUri(t, ownPackage)
         if (scheme in blockedSchemes) return null
         if (t.length > MAX_LEN) return null
         return AppLink(uri = t, action = ACTION_VIEW, pkg = null, extras = emptyMap(), fallbackUrl = null, fromIntentUri = false)
@@ -126,11 +175,33 @@ object AppLinks {
     }
 
     /**
+     * Item 199: `android-app://<package>/<scheme>/<host>[/<path>]` (the form Intent.URI_ANDROID_APP_SCHEME
+     * reads). Only the package, scheme, host, path, query and fragment are used, never extras or components.
+     */
+    private fun parseAndroidAppUri(url: String, ownPackage: String): AppLink? {
+        if (url.length > MAX_LEN) return null
+        val rest = url.substring("android-app:".length).removePrefix("//")
+        if (rest.isEmpty()) return null
+        val noFrag = rest.substringBefore('#')
+        val pkg = noFrag.substringBefore('/').substringBefore('?')
+        if (!packageRe.matches(pkg) || pkg == ownPackage) return null
+        val parts = rest.removePrefix(pkg).removePrefix("/")
+        // A bare package (no scheme/host) would just start the app's home screen: not an app link, not started.
+        if (parts.isEmpty() || parts.startsWith("?") || parts.startsWith("#")) return null
+        val s = parts.substringBefore('/').substringBefore('?').substringBefore('#').lowercase()
+        if (!schemeRe.matches(s) || s in blockedSchemes) return null
+        val afterScheme = parts.substring(s.length).removePrefix("/")
+        if (afterScheme.isEmpty() || afterScheme.startsWith("?") || afterScheme.startsWith("#")) return null
+        return AppLink("$s://$afterScheme", ACTION_VIEW, pkg, emptyMap(), null, fromIntentUri = true)
+    }
+
+    /**
      * Starts [link] through [start] (true = started, false = no app could handle it) and, only when it was not
      * started, works out the fallback: the page's own browser_fallback_url, else the Play Store for the package.
      */
     fun open(link: AppLink, start: (AppLink) -> Boolean, openMarket: (String) -> Boolean): AppLinkOutcome {
         if (start(link)) return AppLinkOutcome.Launched
+        if (link.requireNonBrowser) return AppLinkOutcome.Nothing
         link.fallbackUrl?.let { return AppLinkOutcome.LoadPage(it) }
         val pkg = link.pkg
         if (link.fromIntentUri && pkg != null) {
