@@ -75,6 +75,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 class BrowserActivity : ComponentActivity() {
     lateinit var store: BrowserStore
     var webView: WebView? = null
+    /** Item 200: true while the browser is on screen, so a page cannot open print dialogs in the background. */
+    var browserVisible: Boolean = false
     /** Item 126: the pull-to-refresh wrapper around the current WebView. */
     var refreshLayout: BrowserSwipeRefresh? = null
     @Volatile var addressEditing = false
@@ -97,6 +99,7 @@ class BrowserActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        browserVisible = true
         // Item 194: re-check for updates when the browser comes back (at most once every 6 hours).
         com.shekh.bddm.data.UpdateChecker.onAppVisible()
     }
@@ -162,6 +165,11 @@ class BrowserActivity : ComponentActivity() {
             LaunchPolicy.NewTabAction.Add -> store.addTab()
         }
         newTabTick++
+    }
+
+    override fun onPause() {
+        browserVisible = false
+        super.onPause()
     }
 
     override fun onStop() {

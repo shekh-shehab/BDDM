@@ -26,6 +26,7 @@ import com.shekh.bddm.data.MediaClassifier
 import com.shekh.bddm.data.MediaDetector
 import com.shekh.bddm.data.MediaKind
 import com.shekh.bddm.data.OpenPolicy
+import com.shekh.bddm.data.PageFiles
 import com.shekh.bddm.data.PendingDownload
 import com.shekh.bddm.data.PendingQueue
 import com.shekh.bddm.data.TabState
@@ -105,6 +106,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
     fun tab(): TabState? = store.tabs.find { it.id == tabId }
     fun current(): Boolean = store.tabs.getOrNull(store.currentIndex())?.id == tabId
     return WebView(context).apply {
+        val owner = this
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -128,14 +130,29 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
         addJavascriptInterface(PullHooks.Bridge(), PullHooks.BRIDGE_NAME)
         val pullStart = PullHooks.install(this)
         // Item 185: files a page builds inside itself (blob: / data: links) are read by the page and handed to the app.
-        addJavascriptInterface(BlobDownloads.Bridge(), BlobDownloads.BRIDGE_NAME)
+        addJavascriptInterface(
+            BlobDownloads.Bridge { u, name ->
+                // Item 200: a blob:/data: file the page opened in a new tab is saved from this page.
+                BlobDownloads.fromPage(act, this, u, PageFiles.dispositionFor(name), null)
+            },
+            BlobDownloads.BRIDGE_NAME,
+        )
+        // Item 200: a page's window.print() opens Android's print dialog (with "Save as PDF").
+        addJavascriptInterface(PrintHooks.Bridge(act, tabId) { owner }, PrintHooks.BRIDGE_NAME)
+        val printStart = PrintHooks.installDocumentStart(this)
+        val dataFileSaved = HashSet<String>()
         val blobStart = BlobDownloads.installDocumentStart(this)
         // Items 171 / 172: long-press menu for images and links.
         LongPressSupport.attach(this, act, tabId)
         setDownloadListener { dUrl, dUa, disposition, mime, length ->
             if (BlobDownloads.isPageFile(dUrl)) {
                 // Item 185: the file only exists inside the page, so the page reads it and gives it to the app.
-                BlobDownloads.fromPage(act, this, dUrl, disposition, mime)
+                // Item 200: a popup tab that only existed to get this file is closed once the save ends.
+                val pt = tab()
+                val emptyPopup = pt != null && pt.openedAsPopup && pt.openerId != null && !pt.hasRealContent
+                BlobDownloads.fromPage(act, this, dUrl, disposition, mime) {
+                    if (emptyPopup) act.ui.onCloseWindow(tabId)
+                }
                 return@setDownloadListener
             }
             val t = tab()
@@ -220,6 +237,13 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (!docStart) MediaHooks.inject(view)
                 if (!pullStart) PullHooks.inject(view)
                 if (!blobStart) BlobDownloads.inject(view)
+                if (!printStart) PrintHooks.inject(view)
+                // Item 200: a tab whose main document is a data: PDF that WebView cannot show.
+                if (url != null && PageFiles.isDataFile(url) && !dataFileSaved.contains(url)) {
+                    dataFileSaved.add(url)
+                    val v = view
+                    v?.post { BlobDownloads.fromPage(act, v, url, null, PageFiles.dataMime(url)) { closeIfEmptyPopup() } }
+                }
                 if (current()) act.ui.setProgress(tabId, 5)
             }
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -245,6 +269,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 MediaHooks.rescan(view)
                 PullHooks.inject(view)
                 BlobDownloads.inject(view)
+                PrintHooks.inject(view)
                 if (current()) {
                     act.ui.setProgress(tabId, 100)
                     act.refreshLayout?.isRefreshing = false
@@ -285,6 +310,14 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
             }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
+                // Item 200: a main-frame data: PDF (or other file) that WebView cannot show is saved instead.
+                if (request?.isForMainFrame == true && PageFiles.isDataFile(u)) {
+                    val v = view
+                    if (dataFileSaved.add(u)) v?.post {
+                        BlobDownloads.fromPage(act, v, u, null, PageFiles.dataMime(u)) { closeIfEmptyPopup() }
+                    }
+                    return true
+                }
                 if (u.startsWith("blob:") || u.startsWith("data:") ||
                     u.startsWith("about:") || u.startsWith("javascript:")) return false
                 if (!u.startsWith("http")) {

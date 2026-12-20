@@ -40,6 +40,8 @@ object BlobDownloads {
         val reportedMime: String?,
         val sink: BlobSink,
         val act: BrowserActivity,
+        /** Item 200: runs on the main thread when this save ends (saved or failed). */
+        val onEnd: (() -> Unit)? = null,
     ) {
         @Volatile var last = System.currentTimeMillis()
     }
@@ -62,12 +64,19 @@ object BlobDownloads {
      * Starts saving a blob:/data: file of [wv]'s page. Called from the download listener (the user
      * tapped a download button) and from the long-press menu. Runs on the main thread.
      */
-    fun fromPage(act: BrowserActivity, wv: WebView?, url: String, disposition: String?, mime: String?) {
-        if (wv == null) { act.ui.snack("This file couldn't be saved."); return }
+    fun fromPage(
+        act: BrowserActivity,
+        wv: WebView?,
+        url: String,
+        disposition: String?,
+        mime: String?,
+        onEnd: (() -> Unit)? = null,
+    ) {
+        if (wv == null) { act.ui.snack("This file couldn't be saved."); onEnd?.invoke(); return }
         cleanupOldTemp(act)
         val token = UUID.randomUUID().toString().replace("-", "")
         val tmp = File(act.cacheDir, "blob-$token.tmp")
-        val s = Session(token, url, wv.url ?: "", disposition, mime, BlobSink(tmp), act)
+        val s = Session(token, url, wv.url ?: "", disposition, mime, BlobSink(tmp), act, onEnd)
         sessions[token] = s
         act.ui.snack("Saving file…")
         val call = "$HOOK_JS;window.__bddmBlobGet(${JSONObject.quote(url)}, ${JSONObject.quote(token)});"
@@ -90,6 +99,7 @@ object BlobDownloads {
     private fun failSession(token: String, why: String) {
         val s = sessions.remove(token) ?: return
         s.sink.discard()
+        s.onEnd?.let { cb -> main.post { cb() } }
         // A data: link can still be decoded here when the page could not read it.
         if (LongPressMenu.isData(s.url)) {
             val parsed = LongPressMenu.parseDataUrl(s.url)
@@ -105,8 +115,20 @@ object BlobDownloads {
         toast(s.act, "This file couldn't be saved.")
     }
 
-    /** What the page calls. Every call needs the one-time token the app made for this download. */
-    class Bridge {
+    /**
+     * What the page calls. Every call needs the one-time token the app made for this download.
+     * Item 200: [onOpen] receives a blob:/data: file that the page opened with window.open() or a
+     * target=_blank link (a report PDF, for example), so the page that owns the file saves it.
+     */
+    class Bridge(private val onOpen: ((url: String, name: String?) -> Unit)? = null) {
+        @JavascriptInterface
+        fun opened(url: String?, name: String?) {
+            val u = url ?: return
+            if (!isPageFile(u)) return
+            val cb = onOpen ?: return
+            main.post { cb(u, name?.takeIf { it.isNotBlank() }) }
+        }
+
         @JavascriptInterface
         fun chunk(token: String, seq: Int, base64: String): Boolean {
             val s = sessions[token] ?: return false
@@ -124,6 +146,7 @@ object BlobDownloads {
         fun done(token: String, hintName: String?, blobMime: String?) {
             val s = sessions.remove(token) ?: return
             s.sink.close()
+            s.onEnd?.let { cb -> main.post { cb() } }
             Thread {
                 val saved = try {
                     val name = BlobDownload.fileName(hintName, s.disposition, blobMime, s.reportedMime)
@@ -264,6 +287,61 @@ object BlobDownloads {
     EventTarget.prototype.dispatchEvent = function(ev){ try { if (ev && ev.type === 'click') note(this); } catch(e){} return de.apply(this, arguments); }; } catch(e){}
   try { document.addEventListener('click', function(ev){
     var n = ev.target; while (n && n.tagName !== 'A') n = n.parentNode; note(n);
+  }, true); } catch(e){}
+  // Item 200: report pages often build a PDF and show it with window.open(blobUrl) or a
+  // <a target="_blank" href="blob:..."> link. A new tab cannot read the opener's blob: link and
+  // WebView cannot show a PDF, so the tab stayed blank or nothing happened. Such files are saved
+  // from this page instead, which owns the blob.
+  function mimeOf(u){
+    try {
+      if (u.indexOf('data:') === 0) {
+        var m = /^data:([^;,]*)/i.exec(u);
+        return m ? String(m[1] || '').toLowerCase() : '';
+      }
+      var b = blobs[u];
+      return b ? String(b.type || '').toLowerCase().split(';')[0].trim() : '';
+    } catch(e){ return ''; }
+  }
+  function isFile(u){
+    if (!u || (u.indexOf('blob:') !== 0 && u.indexOf('data:') !== 0)) return false;
+    var t = mimeOf(u);
+    if (t === 'text/html' || t === 'application/xhtml+xml') return false;
+    // A blob: link this page did not create (unknown type) is left alone.
+    if (u.indexOf('blob:') === 0 && !blobs[u]) return false;
+    return true;
+  }
+  function handOver(u, name){
+    try {
+      if (name && !names[u]) { names[u] = String(name); nameOrder.push(u); }
+      if (window.BDDMBlob) { BDDMBlob.opened(u, name ? String(name) : ''); return true; }
+    } catch(e){}
+    return false;
+  }
+  try {
+    var wo = window.open;
+    window.open = function(url){
+      try {
+        var u = (url === undefined || url === null) ? '' : String(url);
+        if (isFile(u) && handOver(u, '')) {
+          // Behave like a popup that showed the file and was closed.
+          var d = {write: function(){}, writeln: function(){}, close: function(){}, open: function(){ return d; }};
+          return {closed: true, document: d, close: function(){}, focus: function(){}, blur: function(){}, print: function(){},
+                  postMessage: function(){}, location: {href: u}};
+        }
+      } catch(e){}
+      return wo.apply(this, arguments);
+    };
+  } catch(e){}
+  try { document.addEventListener('click', function(ev){
+    try {
+      if (ev.defaultPrevented || ev.button > 0) return;
+      var n = ev.target; while (n && n.tagName !== 'A') n = n.parentNode;
+      if (!n || n.hasAttribute('download')) return;
+      var tg = String(n.getAttribute('target') || '').toLowerCase();
+      if (tg !== '_blank') return;
+      var h = n.href;
+      if (isFile(h) && handOver(h, n.getAttribute('download') || '')) { ev.preventDefault(); }
+    } catch(e){}
   }, true); } catch(e){}
   window.__bddmBlobGet = function(url, token){
     var B = window.BDDMBlob;
