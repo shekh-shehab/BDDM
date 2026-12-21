@@ -11,8 +11,8 @@ android {
         applicationId = "com.shekh.bddm"
         minSdk = 26
         targetSdk = 34
-        versionCode = 205
-        versionName = "2.0.0"
+        versionCode = 206
+        versionName = "2.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // arm64-v8a only (smaller APK; the updater only needs apkArm64).
         ndk { abiFilters += "arm64-v8a" }

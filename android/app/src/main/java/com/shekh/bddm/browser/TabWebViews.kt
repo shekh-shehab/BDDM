@@ -140,6 +140,9 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
         // Item 200: a page's window.print() opens Android's print dialog (with "Save as PDF").
         addJavascriptInterface(PrintHooks.Bridge(act, tabId) { owner }, PrintHooks.BRIDGE_NAME)
         val printStart = PrintHooks.installDocumentStart(this)
+        // Item 203: report the size of the video going fullscreen (vertical videos stay portrait).
+        addJavascriptInterface(FullscreenVideoHooks.Bridge(onReport = { wv, size -> act.onFullscreenVideoSize(wv, size) }) { owner }, FullscreenVideoHooks.BRIDGE_NAME)
+        val fsSizeStart = FullscreenVideoHooks.installDocumentStart(this)
         val dataFileSaved = HashSet<String>()
         val blobStart = BlobDownloads.installDocumentStart(this)
         // Items 171 / 172: long-press menu for images and links.
@@ -238,6 +241,8 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (!pullStart) PullHooks.inject(view)
                 if (!blobStart) BlobDownloads.inject(view)
                 if (!printStart) PrintHooks.inject(view)
+                if (!fsSizeStart) FullscreenVideoHooks.inject(view)
+                FullscreenVideoHooks.clear(view)
                 // Item 200: a tab whose main document is a data: PDF that WebView cannot show.
                 if (url != null && PageFiles.isDataFile(url) && !dataFileSaved.contains(url)) {
                     dataFileSaved.add(url)
@@ -270,6 +275,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 PullHooks.inject(view)
                 BlobDownloads.inject(view)
                 PrintHooks.inject(view)
+                FullscreenVideoHooks.inject(view)
                 if (current()) {
                     act.ui.setProgress(tabId, 100)
                     act.refreshLayout?.isRefreshing = false
@@ -395,7 +401,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (icon != null) TabThumbs.saveFavicon(act, tabId, icon)
             }
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                act.showCustomView(view, callback)
+                act.showCustomView(view, callback, owner)
             }
             override fun onHideCustomView() {
                 act.hideCustomView(notifyWebView = false)

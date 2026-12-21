@@ -264,16 +264,93 @@ class BrowserActivity : ComponentActivity() {
         return out
     }
 
+    /** Item 203: the WebView whose page is fullscreen, the size wait, and a counter that drops stale callbacks. */
+    private var fullscreenWebView: WebView? = null
+    private var fullscreenSizeWait: Runnable? = null
+    private var fullscreenSession = 0
+    /** Report counter of [fullscreenWebView] when fullscreen started; a newer report belongs to this fullscreen. */
+    private var fullscreenSeqAtStart = 0L
+    /** True once this fullscreen session has applied a known video shape. */
+    private var fullscreenShapeKnown = false
+
     // Item 174: WebChromeClient.onShowCustomView — landscape + immersive, no phone rotation needed.
-    fun showCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?) {
+    // Item 203: a vertical (9:16) video stays in portrait fullscreen instead.
+    fun showCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?, source: WebView? = null) {
         val already = customView != null
-        val decision = FullscreenOrientation.enter(requestedOrientation, orientationBeforeFullscreen, already)
+        val wv = source ?: webView
+        val seqNow = FullscreenVideoHooks.reportSeq(wv)
+        // Reports from just before fullscreen starts (the fullscreen button touch, the page's
+        // requestFullscreen call) are stored before onShowCustomView runs, so they are known here.
+        val sinceStart = seqNow != fullscreenSeqAtStart
+        if (!already) fullscreenSeqAtStart = seqNow
+        val cached = FullscreenOrientation.shapeOf(FullscreenVideoHooks.cachedSize(wv))
+        val trusted = FullscreenVideoHooks.cachedIsStrong(wv) && (!already || sinceStart)
+        val initial = if (trusted) cached else FullscreenOrientation.Shape.UNKNOWN
+        val decision = FullscreenOrientation.enter(requestedOrientation, orientationBeforeFullscreen, already, initial)
         orientationBeforeFullscreen = decision.savedOrientation
         customView = view
         customCallback = callback
+        fullscreenWebView = wv
+        fullscreenShapeKnown = initial != FullscreenOrientation.Shape.UNKNOWN
         requestedOrientation = decision.requestedOrientation
         applyImmersive(decision.immersive)
         ui.onFullscreen()
+        val session = ++fullscreenSession
+        cancelFullscreenSizeWait()
+        if (!fullscreenShapeKnown && wv != null) {
+            // Size not confirmed yet: ask the page now and wait briefly before falling back to landscape.
+            val wait = Runnable {
+                fullscreenSizeWait = null
+                if (session != fullscreenSession || customView == null || fullscreenShapeKnown) return@Runnable
+                val hint = FullscreenOrientation.shapeOf(FullscreenVideoHooks.cachedSize(wv))
+                applyFullscreenShape(hint, timedOut = hint == FullscreenOrientation.Shape.UNKNOWN)
+                fullscreenShapeKnown = true
+            }
+            fullscreenSizeWait = wait
+            window.decorView.postDelayed(wait, FullscreenOrientation.SIZE_WAIT_MS)
+        }
+        queryFullscreenShape(wv, session, cached)
+    }
+
+    private fun queryFullscreenShape(wv: WebView?, session: Int, cached: FullscreenOrientation.Shape) {
+        if (wv == null) return
+        try {
+            wv.evaluateJavascript(FullscreenVideoHooks.QUERY_JS) { raw ->
+                if (session != fullscreenSession || customView == null) return@evaluateJavascript
+                // A trusted fullscreen/touch report already applied for this fullscreen wins over the live query,
+                // which cannot see into cross-origin player frames.
+                if (fullscreenShapeKnown && FullscreenVideoHooks.cachedIsStrong(wv)) return@evaluateJavascript
+                val live = FullscreenOrientation.shapeOf(raw)
+                val shape = if (live != FullscreenOrientation.Shape.UNKNOWN) live
+                    else if (cached != FullscreenOrientation.Shape.UNKNOWN) cached
+                    else FullscreenOrientation.shapeOf(FullscreenVideoHooks.cachedSize(wv))
+                if (shape != FullscreenOrientation.Shape.UNKNOWN) {
+                    cancelFullscreenSizeWait()
+                    applyFullscreenShape(shape, timedOut = false)
+                    fullscreenShapeKnown = true
+                }
+            }
+        } catch (_: Throwable) { }
+    }
+
+    /** Item 203: the page reported the fullscreen video size (maybe after fullscreen started). */
+    fun onFullscreenVideoSize(wv: WebView, size: String) {
+        if (customView == null || wv !== fullscreenWebView) return
+        val shape = FullscreenOrientation.shapeOf(size)
+        if (shape == FullscreenOrientation.Shape.UNKNOWN) return
+        cancelFullscreenSizeWait()
+        applyFullscreenShape(shape, timedOut = false)
+        fullscreenShapeKnown = true
+    }
+
+    private fun applyFullscreenShape(shape: FullscreenOrientation.Shape, timedOut: Boolean) {
+        val target = FullscreenOrientation.onSizeKnown(shape, orientationBeforeFullscreen, requestedOrientation, timedOut)
+        if (target != null) requestedOrientation = target
+    }
+
+    private fun cancelFullscreenSizeWait() {
+        fullscreenSizeWait?.let { window.decorView.removeCallbacks(it) }
+        fullscreenSizeWait = null
     }
 
     /**
@@ -288,6 +365,10 @@ class BrowserActivity : ComponentActivity() {
         customView = null
         customCallback = null
         orientationBeforeFullscreen = null
+        fullscreenSession++
+        cancelFullscreenSizeWait()
+        fullscreenWebView = null
+        fullscreenShapeKnown = false
         requestedOrientation = decision.requestedOrientation
         applyImmersive(decision.immersive)
         ui.onFullscreen()
