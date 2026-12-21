@@ -132,7 +132,13 @@ object YtDlp {
     ) {
         if (referer.isNotBlank()) req.addOption("--referer", referer)
         // Site extractors (YouTube, TikTok, ...) manage their own headers; only help generic/embedded URLs.
-        if (isSitePage(url)) return
+        if (isSitePage(url)) {
+            // Item 202: pass browser cookies to TikTok if the user is signed in inside BDDM.
+            if (TikTokFallback.isTikTokUrl(url) && cookiesFile != null && cookiesFile.exists() && cookiesFile.length() > 0) {
+                req.addOption("--cookies", cookiesFile.absolutePath)
+            }
+            return
+        }
         val ua = userAgent.ifBlank { BrowserAuth.browserUserAgent() }
         if (ua.isNotBlank()) req.addOption("--user-agent", ua)
         val org = origin.ifBlank { BrowserAuth.originOf(referer.ifBlank { url }) }
@@ -154,15 +160,35 @@ object YtDlp {
 
     private fun probeUncached(url: String, referer: String, userAgent: String, cookie: String): VideoInfo {
         if (!await()) throw IllegalStateException(initError ?: "yt-dlp is not ready")
-        val req = YoutubeDLRequest(url)
-        applyHeaders(req, url, referer, userAgent, cookie)
-        req.addOption("-J")
-        req.addOption("--no-playlist")
-        req.addOption("--no-warnings")
-        req.addOption("--skip-download")
-        req.addOption("--socket-timeout", "20")
-        val out = useLock.read { YoutubeDL.getInstance().execute(req, null, null) }
-        return parseInfo(out.out ?: out.err ?: "{}", url)
+        val jar = if (TikTokFallback.isTikTokUrl(url)) {
+            try {
+                BrowserAuth.writeCookiesFile(
+                    listOf(url, referer).filter { it.startsWith("http") },
+                    File(com.shekh.bddm.BDDMApp.instance.cacheDir, ".bddm-probe-cookies-${System.nanoTime()}.txt")
+                )
+            } catch (_: Throwable) { null }
+        } else null
+        try {
+            val req = YoutubeDLRequest(url)
+            applyHeaders(req, url, referer, userAgent, cookie, jar)
+            req.addOption("-J")
+            req.addOption("--no-playlist")
+            req.addOption("--no-warnings")
+            req.addOption("--skip-download")
+            req.addOption("--socket-timeout", "20")
+            val out = useLock.read { YoutubeDL.getInstance().execute(req, null, null) }
+            return parseInfo(out.out ?: out.err ?: "{}", url)
+        } catch (first: Throwable) {
+            if (first is InterruptedException || first is YoutubeDL.CanceledException) throw first
+            // Item 202: TikTok web pages gate sensitive/age-restricted posts behind a login wall.
+            if (TikTokFallback.shouldFallback(url, first.message.orEmpty())) {
+                val fallback = try { TikTokFallback.probe(url) } catch (_: Throwable) { null }
+                if (fallback != null) return fallback
+            }
+            throw first
+        } finally {
+            try { jar?.delete() } catch (_: Exception) {}
+        }
     }
 
     /** Turns yt-dlp's `-J` output into [VideoInfo] (item 115: sizes include the audio track that gets merged in). */
@@ -417,9 +443,9 @@ object YtDlp {
         // Bug 156: parts kept by an earlier failed merge may start with a fake picture; clean them
         // first so a Retry merges them without downloading again. Parts of normal sites are not touched.
         cleanDisguisedParts(target, onProgress)
-        fun runYtDlp() {
+        fun runYtDlp(execReq: YoutubeDLRequest = req) {
             useLock.read {
-            YoutubeDL.getInstance().execute(req, processId) { progress, etaInSeconds, line ->
+            YoutubeDL.getInstance().execute(execReq, processId) { progress, etaInSeconds, line ->
                 if (line != null) {
                     keepStdout(line)
                     val dest = Regex("Destination: (.+)").find(line)?.groupValues?.getOrNull(1)
@@ -432,6 +458,24 @@ object YtDlp {
             }
             }
         }
+        fun buildDirectRequest(directUrl: String): YoutubeDLRequest {
+            val dr = YoutubeDLRequest(directUrl)
+            if (ua.isNotBlank()) dr.addOption("--user-agent", ua)
+            dr.addOption("-o", tmpl)
+            dr.addOption("--no-playlist")
+            dr.addOption("--no-mtime")
+            dr.addOption("--newline")
+            dr.addOption("--retries", "5")
+            if (limitBps > 0) dr.addOption("--limit-rate", "${limitBps / 1024}K")
+            if (formatId.startsWith("audio:") || formatId == "bestaudio") {
+                dr.addOption("-x")
+                dr.addOption("--audio-format", "mp3")
+            } else {
+                dr.addOption("--merge-output-format", "mp4")
+                dr.addOption("--verbose")
+            }
+            return dr
+        }
         try {
             try {
                 runYtDlp()
@@ -440,10 +484,33 @@ object YtDlp {
                 // Bug 156: the merge failed because the downloaded parts begin with a fake picture.
                 // Remove it from the kept parts and run again: yt-dlp finds them "already downloaded" and
                 // only merges (no new download). Done once; any other failure is reported as before.
-                if (!cleanDisguisedParts(target, onProgress)) throw first
-                keepStdout("[BDDM] First run failed: " + YtDlpErrors.shortMessage(first.message.orEmpty()))
-                keepStdout("[BDDM] Removed the fake image headers from the downloaded parts; merging again")
-                runYtDlp()
+                if (cleanDisguisedParts(target, onProgress)) {
+                    keepStdout("[BDDM] First run failed: " + YtDlpErrors.shortMessage(first.message.orEmpty()))
+                    keepStdout("[BDDM] Removed the fake image headers from the downloaded parts; merging again")
+                    runYtDlp()
+                } else if (TikTokFallback.shouldFallback(url, first.message.orEmpty() + "\n" + stdoutLines.joinToString("\n"))) {
+                    // Item 202: TikTok web page blocked by sensitive-content login wall or HTTP 403.
+                    keepStdout("[BDDM] TikTok web page blocked; trying TikTok mobile stream fallback")
+                    onProgress(0f, 0L, "[BDDM] Trying TikTok mobile stream fallback…")
+                    val resolved = try { TikTokFallback.resolve(url) } catch (_: Throwable) { null }
+                    val candidates = if (resolved != null) TikTokFallback.pickStreamUrls(resolved, formatId) else emptyList()
+                    if (candidates.isEmpty()) throw first
+                    var lastErr: Throwable = first
+                    var ok = false
+                    for (directUrl in candidates) {
+                        try {
+                            runYtDlp(buildDirectRequest(directUrl))
+                            ok = true
+                            break
+                        } catch (e: Throwable) {
+                            if (e is InterruptedException || e is YoutubeDL.CanceledException) throw e
+                            lastErr = e
+                        }
+                    }
+                    if (!ok) throw lastErr
+                } else {
+                    throw first
+                }
             }
         } catch (t: Throwable) {
             if (t is InterruptedException || t is YoutubeDL.CanceledException) throw t
