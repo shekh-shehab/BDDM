@@ -33,6 +33,128 @@
     return out;
   }
 
+
+  // MAIN-world bridge: the Range fetch must run in the page's own world so
+  // Telegram's Service Worker handles it (an isolated-world fetch in
+  // Chrome/Edge bypasses the Service Worker and gets HTTP 302).
+  const TG_MAIN_NS = "bddm-tg-main-v1";
+  let tgMainReady = null; // Promise<boolean>
+  const tgMainPending = new Map(); // id -> {resolve, reject}
+  let tgMainSeq = 0;
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || event.origin !== location.origin) return;
+    const m = event.data;
+    if (!m || typeof m !== "object" || m.ns !== TG_MAIN_NS) return;
+    if (m.type === "result" || m.type === "error") {
+      const p = tgMainPending.get(m.id);
+      if (!p) return;
+      tgMainPending.delete(m.id);
+      if (m.type === "error") {
+        const err = new Error(m.message || "Telegram stream request failed");
+        err.name = m.name || "Error";
+        p.reject(err);
+      } else {
+        p.resolve(m);
+      }
+    }
+  });
+
+  function pingMainWorld(timeoutMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const onMsg = (event) => {
+        if (event.source !== window || event.origin !== location.origin) return;
+        const m = event.data;
+        if (m && typeof m === "object" && m.ns === TG_MAIN_NS && m.type === "pong" && !done) {
+          done = true;
+          window.removeEventListener("message", onMsg);
+          resolve(true);
+        }
+      };
+      window.addEventListener("message", onMsg);
+      try { window.postMessage({ ns: TG_MAIN_NS, type: "ping" }, location.origin); } catch (e) {}
+      setTimeout(() => {
+        if (done) return;
+        done = true;
+        window.removeEventListener("message", onMsg);
+        resolve(false);
+      }, timeoutMs);
+    });
+  }
+
+  function ensureMainWorld() {
+    if (!tgMainReady) {
+      tgMainReady = pingMainWorld(1500).then((ok) => {
+        if (!ok) tgMainReady = null; // try again next time (page script may load late)
+        return ok;
+      });
+    }
+    return tgMainReady;
+  }
+
+  function abortError() {
+    const err = new Error("Download cancelled");
+    err.name = "AbortError";
+    return err;
+  }
+
+  // fetch-like adapter backed by the MAIN-world bridge.
+  function mainWorldFetch(url, init) {
+    const o = init || {};
+    const signal = o.signal;
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) { reject(abortError()); return; }
+      const id = "r" + (++tgMainSeq) + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+      const onAbort = () => {
+        if (!tgMainPending.has(id)) return;
+        tgMainPending.delete(id);
+        try { window.postMessage({ ns: TG_MAIN_NS, type: "abort", id }, location.origin); } catch (e) {}
+        reject(abortError());
+      };
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+      tgMainPending.set(id, {
+        resolve: (m) => {
+          if (signal) signal.removeEventListener("abort", onAbort);
+          // Firefox wraps objects from the page world (Xray), so 'instanceof
+          // ArrayBuffer' is false there; check the internal class instead.
+          const buf = (m.buffer && Object.prototype.toString.call(m.buffer) === "[object ArrayBuffer]") ? m.buffer : new ArrayBuffer(0);
+          const hdrs = {
+            "content-range": m.contentRange || "",
+            "content-type": m.contentType || "",
+            "content-length": m.contentLength || "",
+          };
+          resolve({
+            status: m.status,
+            redirected: !!m.redirected,
+            headers: { get: (k) => { const v = hdrs[String(k).toLowerCase()]; return v ? v : null; } },
+            arrayBuffer: async () => buf,
+            body: null,
+          });
+        },
+        reject: (e) => {
+          if (signal) signal.removeEventListener("abort", onAbort);
+          reject(e);
+        },
+      });
+      const range = o.headers && (o.headers.Range || o.headers.range);
+      try {
+        window.postMessage({ ns: TG_MAIN_NS, type: "fetch", id, url: String(url), range: range || "" }, location.origin);
+      } catch (e) {
+        tgMainPending.delete(id);
+        reject(e);
+      }
+    });
+  }
+
+  async function telegramFetch(url, init) {
+    if (await ensureMainWorld()) return mainWorldFetch(url, init);
+    // The page-world helper is not available (for example an old extension
+    // build still loaded). Do not fall back to the isolated-world fetch,
+    // which bypasses Telegram's Service Worker.
+    throw new Error("BDDM could not reach the Telegram Web page. Reload the Telegram Web tab and try again.");
+  }
+
   function startTelegramStream(opts) {
     const rawUrl = resolveUrl(opts && opts.url);
     if (!rawUrl || !isTelegramStreamUrl(rawUrl)) {
@@ -131,7 +253,7 @@
       async function runStream() {
         try {
           const result = await streamTelegramChunks(rawUrl, {
-            fetchImpl: window.fetch.bind(window),
+            fetchImpl: telegramFetch,
             chunkSize: 1024 * 1024,
             knownSize: meta ? meta.size : 0,
             maxRetries: 3,

@@ -84,6 +84,20 @@
       ],
       "all_frames": true,
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://web.telegram.org/*",
+        "https://webk.telegram.org/*",
+        "https://weba.telegram.org/*",
+        "https://webz.telegram.org/*"
+      ],
+      "js": [
+        "telegram_page.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ],
   "permissions": [

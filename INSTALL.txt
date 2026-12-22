@@ -1,4 +1,4 @@
-BDDM 1.6.8 - installing on a Windows computer
+BDDM 1.6.9 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,7 +92,21 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.8
+3. What is new in 1.6.9
+-----------------------
+Fixed: Telegram Web video downloads with BDDM PC could fail with
+"The download failed: Telegram stream returned HTTP 302". In Chrome and
+Edge, the extension's request for the video was not handled by Telegram's
+Service Worker, so it reached Telegram's server, which answers HTTP 302.
+The BDDM extension now asks for the video from inside the Telegram Web
+page itself, so Telegram's Service Worker serves it, and the video is
+saved normally. Firefox also handles the received video data correctly.
+
+The browser extension is 1.6.9. In Chrome, Edge and Brave open the
+extensions page and press Reload on the BDDM extension. Then reload the
+Telegram Web tab.
+
+3a. What is new in 1.6.8
 -----------------------
 Fixed: Telegram Web (web.telegram.org) videos can now be downloaded with
 BDDM PC. Telegram Web streams videos through an in-tab Service Worker, so
