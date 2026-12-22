@@ -244,6 +244,21 @@ func (m *Manager) StartPending(id, name, dir string, later bool, format string, 
 	} else {
 		j.Dir = m.settings.dirForCategory(cat)
 	}
+	if j.Kind == kindBrowserStream {
+		if later {
+			return JobView{}, errors.New(msgTelegramLater)
+		}
+		j.pend = nil
+		j.Started = time.Now()
+		if err := m.activateBrowserStreamLocked(j); err != nil {
+			j.Status = StatusError
+			j.Error = err.Error()
+			m.saveHistoryLocked()
+			return JobView{}, err
+		}
+		m.saveHistoryLocked()
+		return j.viewLocked(), nil
+	}
 	j.pend = nil
 	j.Started = time.Now()
 	if later {
@@ -264,6 +279,9 @@ func (m *Manager) CancelPending(id string) error {
 		if j.ID == id {
 			if j.Status != StatusPending {
 				return nil
+			}
+			if j.Kind == kindBrowserStream {
+				m.cancelBrowserStreamLocked(id)
 			}
 			m.jobs = append(m.jobs[:i], m.jobs[i+1:]...)
 			return nil

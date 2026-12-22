@@ -74,6 +74,10 @@ function removeVideo(tabId, url) {
 }
 
 function streamLabel(u, kind) {
+  if (typeof parseTelegramStreamUrl === "function") {
+    const tg = parseTelegramStreamUrl(u);
+    if (tg) return formatTelegramLabel(tg);
+  }
   let name = "";
   try {
     const x = new URL(u);
@@ -278,6 +282,21 @@ async function onMediaResponse(details) {
     addVideo(details.tabId, tab.url, { url: details.url, kind: "embed", title: tab.title || "", label: "Embedded player" });
     return;
   }
+  if (typeof parseTelegramStreamUrl === "function") {
+    const tg = parseTelegramStreamUrl(details.url);
+    if (tg) {
+      await loadTabs();
+      let tab;
+      try { tab = await api.tabs.get(details.tabId); } catch (e) { return; }
+      if (!tab || !isWebUrl(tab.url)) return;
+      addVideo(details.tabId, tab.url, {
+        url: tg.url, kind: "telegram", title: tg.fileName,
+        label: formatTelegramLabel(tg), size: tg.size, mimeType: tg.mimeType,
+        frame: frameOf(details, tab.url),
+      });
+      return;
+    }
+  }
   let kind = classify(details);
   if (!kind) return;
   let host = "";
@@ -375,10 +394,20 @@ if (api.webRequest && api.webRequest.onHeadersReceived) {
 
 async function videosForTab(tabId) {
   await loadTabs();
+  let tab = null;
   try {
-    const tab = await api.tabs.get(tabId);
+    tab = await api.tabs.get(tabId);
     if (tab && isWebUrl(tab.url)) await checkTabPage(tabId, tab);
   } catch (e) { /* tab gone */ }
+  if (tab && isWebUrl(tab.url) && typeof isTelegramWebHost === "function" && typeof scanTelegramTabVideos === "function") {
+    try {
+      const host = new URL(tab.url).hostname;
+      if (isTelegramWebHost(host)) {
+        const scanned = await scanTelegramTabVideos(tabId);
+        for (const item of scanned) addVideo(tabId, tab.url, item);
+      }
+    } catch (e) { /* ignore */ }
+  }
   const t = tabVideos.get(tabId);
   return t ? t.list : [];
 }
@@ -444,6 +473,9 @@ async function handleOverlayDownload(msg, sender) {
     return { ok: false, error: "No video was found on this page." };
   }
   const title = (msg && msg.title) || (tab && tab.title) || "";
+  if (typeof isTelegramStreamUrl === "function" && isTelegramStreamUrl(target.url) && tab && typeof startTelegramTabStream === "function") {
+    return startTelegramTabStream(tab.id, target.url, title, tabUrl);
+  }
   const res = await sendVideo(target.url, tab, title, {
     thumbnail: (msg && msg.thumbnail) || "",
     dialog: true,
@@ -472,6 +504,9 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "sendVideo") {
     (async () => {
       const tab = await api.tabs.get(msg.tabId).catch(() => null);
+      if (typeof isTelegramStreamUrl === "function" && isTelegramStreamUrl(msg.url) && tab && typeof startTelegramTabStream === "function") {
+        return startTelegramTabStream(tab.id, msg.url, msg.title || "", tab.url || "");
+      }
       const res = await sendVideo(msg.url, tab, msg.title);
       if (res.kind === "ok") return { ok: true };
       if (res.kind === "offline") return { ok: false, error: "BDDM is not running. Start it first, then try again." };

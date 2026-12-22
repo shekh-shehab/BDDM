@@ -545,7 +545,8 @@ type Manager struct {
 	notify    func(title, body string)
 	tools     *Tools
 
-	driveFolders map[string]*driveFolder // Google Drive folders waiting in their window
+	driveFolders map[string]*driveFolder        // Google Drive folders waiting in their window
+	streams      map[string]*browserStreamSession // browser-tab chunked streams (stream.go)
 	profiles     map[string]*profileList // profile/page media lists waiting in their window (profile.go)
 	groups       []*Group                // folder downloads (groups.go)
 	ann          announcer               // toasts / notifications (groups.go)
@@ -619,6 +620,19 @@ func NewManager(configDir string, notify func(title, body string)) (*Manager, er
 				// User-paused stays paused. Downloading and seeding torrents
 				// are started again after the history is loaded; queued ones
 				// wait for a place (restoreTorrentsLocked, item 17).
+				j.done.Store(j.Done)
+				m.jobs = append(m.jobs, j)
+				continue
+			}
+			if j.Kind == kindBrowserStream {
+				if j.Status == StatusDownloading || j.Status == StatusQueued || j.Status == "" {
+					j.Status = StatusError
+					j.Error = "BDDM closed before this Telegram Web download finished. Start it again from Telegram Web."
+					j.Interrupted = false
+					if j.Dir != "" {
+						_ = os.Remove(filepath.Join(j.Dir, fmt.Sprintf(".bddm-stream-%s.part", j.ID)))
+					}
+				}
 				j.done.Store(j.Done)
 				m.jobs = append(m.jobs, j)
 				continue
@@ -1016,6 +1030,9 @@ func (m *Manager) Resume(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if j.Status == StatusPaused || j.Status == StatusError {
+		if j.Kind == kindBrowserStream {
+			return errors.New(msgTelegramResume)
+		}
 		j.Error = ""
 		j.HandedBack = false
 		j.Removed = false
@@ -1059,6 +1076,9 @@ func (m *Manager) Delete(id string, deleteFile bool) error {
 	j.Removed = true
 	if j.Status == StatusDownloading || j.Status == StatusQueued || j.Status == StatusSeeding {
 		j.Status = StatusPaused
+	}
+	if j.Kind == kindBrowserStream {
+		m.cancelBrowserStreamLocked(id)
 	}
 	if j.Kind == kindTorrent {
 		// Always drop resume data kept in the BDDM folder. The user's
@@ -1121,6 +1141,11 @@ func (m *Manager) Shutdown() {
 			j.cancel()
 			running = append(running, j)
 		}
+		if j.Kind == kindBrowserStream {
+			m.cancelBrowserStreamLocked(j.ID)
+			j.Interrupted = false
+			continue
+		}
 		if j.Kind == kindTorrent {
 			if j.Status == StatusDownloading || j.Status == StatusSeeding || j.Status == StatusQueued {
 				j.Interrupted = true // resume or keep seeding on the next start
@@ -1171,7 +1196,7 @@ func (m *Manager) scheduleLocked() {
 		if active >= m.settings.MaxActive && activeDrive >= driveLimit {
 			return
 		}
-		if j.Status != StatusQueued || j.Removed || j.cancel != nil || j.Kind == kindTorrent {
+		if j.Status != StatusQueued || j.Removed || j.cancel != nil || j.Kind == kindTorrent || j.Kind == kindBrowserStream {
 			continue
 		}
 		if isDriveJob(j) {

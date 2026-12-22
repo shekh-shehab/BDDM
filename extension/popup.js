@@ -105,11 +105,13 @@ function hostName(u) {
   try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; }
 }
 function videoTitle(v) {
+  if (v.kind === "telegram") return v.title || "Telegram video";
   if (v.kind === "page") return cleanTitle(v.title) || "This video";
   if (v.kind === "embed") return cleanTitle(v.title) || "Embedded video";
   return v.label;
 }
 function videoSub(v) {
+  if (v.kind === "telegram") return v.label || "Telegram Web";
   if (v.kind === "page") return hostName(v.url);
   if (v.kind === "embed") return "Embedded player \u00b7 " + hostName(v.url);
   return hostName(v.url) + (v.title ? " \u00b7 " + cleanTitle(v.title) : "");
@@ -156,7 +158,7 @@ async function loadVideos() {
       if (res && res.ok) {
         b.textContent = "Sent";
         $("videoMsg").className = "help ok";
-        $("videoMsg").textContent = "Choose the quality in the BDDM window.";
+        $("videoMsg").textContent = res.stream ? "Download started in BDDM." : "Choose the quality in the BDDM window.";
         setStatus(true);
         setTimeout(() => window.close(), 1200);
       } else {

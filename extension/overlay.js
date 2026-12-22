@@ -268,6 +268,15 @@
       } catch (e) { /* extension was reloaded */ }
       return;
     }
+    // Item 204: Telegram Web virtual Service Worker stream URLs must be
+    // fetched inside the tab and streamed to BDDM in chunks.
+    if (typeof isTelegramStreamUrl === "function" && isTelegramStreamUrl(active.src) && typeof window.__bddmStartTelegramStream === "function") {
+      try {
+        const res = await window.__bddmStartTelegramStream({ url: active.src, title: pageTitle(active.el), pageUrl: location.href });
+        if (res && res.ok === false && res.error) btn.title = res.error;
+      } catch (e) { /* extension was reloaded */ }
+      return;
+    }
     const msg = {
       type: "overlayDownload",
       tabUrl: window.top === window ? location.href : "",

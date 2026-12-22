@@ -182,6 +182,9 @@ func hasPlaylist(raw string) bool {
 // AddVideoPending adds a video that waits for the options window.
 func (m *Manager) AddVideoPending(r AddRequest) (JobView, error) {
 	r.URL = strings.TrimSpace(r.URL)
+	if isTelegramStreamURL(r.URL) {
+		return JobView{}, errors.New(msgTelegramStream)
+	}
 	u, err := url.Parse(r.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return JobView{}, errors.New("Please enter a valid http:// or https:// link.")

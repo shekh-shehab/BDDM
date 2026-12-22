@@ -56,6 +56,9 @@ func code(c ...string) func(string) bool {
 const fixRetry = "Click Retry. BDDM continues where it stopped."
 
 var errorHelps = []errorHelp{
+	// Item 204: Telegram Web Service Worker virtual stream URLs.
+	{has("telegram web videos cannot be downloaded directly", "telegram web downloads cannot be resumed", "telegram web download finished"), "",
+		"Open the video in Telegram Web and click the 'Download with BDDM' button on the video or in the BDDM extension popup."},
 	// Item 198: Windows encrypts the cookies of Chrome, Edge and Brave.
 	{has("failed to decrypt with dpapi", "issues/10927", "app-bound", "encrypt their cookies on windows"), "",
 		"Start the download from the browser with the BDDM extension, or set Settings > Video tools > \"Use cookies from\" to Firefox or Off, then click Retry."},

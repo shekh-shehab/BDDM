@@ -1,4 +1,4 @@
-BDDM 1.6.7 - installing on a Windows computer
+BDDM 1.6.8 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,7 +92,19 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.7
+3. What is new in 1.6.8
+-----------------------
+Fixed: Telegram Web (web.telegram.org) videos can now be downloaded with
+BDDM PC. Telegram Web streams videos through an in-tab Service Worker, so
+sending the stream link directly to yt-dlp failed with HTTP 302. The BDDM
+browser extension now streams Telegram Web videos in chunks directly from
+the Telegram Web tab to BDDM with clean filenames, live progress, speed,
+ETA, folder selection and cancel support.
+
+The browser extension is 1.6.8. In Chrome, Edge and Brave open the
+extensions page and press Reload on the BDDM extension.
+
+3a. What is new in 1.6.7
 -----------------------
 Fixed: on Windows, new versions of Chrome, Edge and Brave encrypt their
 cookies, so video downloads and video details could fail with

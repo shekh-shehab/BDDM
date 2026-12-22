@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -199,6 +200,12 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 		m.PDFCancel(r.PathValue("id"))
 		reply(w, nil)
 	})
+	// Browser-tab chunked streams (item 204: Telegram Web Service Worker videos).
+	mux.HandleFunc("POST /ext/stream/start", s.handleExtStreamStart)
+	mux.HandleFunc("GET /ext/stream/{id}/state", s.handleExtStreamState)
+	mux.HandleFunc("POST /ext/stream/{id}/chunk", s.handleExtStreamChunk)
+	mux.HandleFunc("POST /ext/stream/{id}/finish", s.handleExtStreamFinish)
+	mux.HandleFunc("POST /ext/stream/{id}/cancel", s.handleExtStreamCancel)
 	mux.HandleFunc("POST /ext/show", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, openAppWindow("http://127.0.0.1:"+s.port))
 	})
@@ -606,7 +613,8 @@ func (s *server) guard(next http.Handler) http.Handler {
 		}
 		if r.Method == http.MethodPost && r.URL.Path != "/api/quit" {
 			ct := r.Header.Get("Content-Type")
-			if r.ContentLength != 0 && !strings.HasPrefix(ct, "application/json") && !strings.HasPrefix(ct, "multipart/form-data") {
+			allowRaw := strings.HasPrefix(r.URL.Path, "/ext/stream/") && strings.HasPrefix(ct, "application/octet-stream")
+			if r.ContentLength != 0 && !allowRaw && !strings.HasPrefix(ct, "application/json") && !strings.HasPrefix(ct, "multipart/form-data") {
 				http.Error(w, "send JSON", http.StatusUnsupportedMediaType)
 				return
 			}
@@ -670,6 +678,10 @@ func (s *server) handlePasted(w http.ResponseWriter, r *http.Request) {
 		s.addTorrentFromPaste(w, req.URL)
 		return
 	}
+	if isTelegramStreamURL(req.URL) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": msgTelegramStream})
+		return
+	}
 	if driveNonFilePage(req.URL) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": errDrivePage.Error()})
 		return
@@ -709,6 +721,10 @@ func (s *server) handleCaptured(w http.ResponseWriter, r *http.Request) {
 	req.URL = strings.TrimSpace(req.URL)
 	if isMagnet(req.URL) || looksLikeTorrentPath(req.URL) {
 		s.addTorrentFromPaste(w, req.URL)
+		return
+	}
+	if isTelegramStreamURL(req.URL) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": msgTelegramStream})
 		return
 	}
 	if driveNonFilePage(req.URL) {
@@ -918,4 +934,93 @@ func looksLikeWebPage(client *http.Client, raw string) bool {
 		return strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html")
 	}
 	return false
+}
+
+// ---------------------------------------------------------------------------
+// Browser-tab chunked stream endpoints (item 204: Telegram Web)
+
+func (s *server) handleExtStreamStart(w http.ResponseWriter, r *http.Request) {
+	var req StreamStartRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "Bad request: expected JSON {url, name, size}"})
+		return
+	}
+	job, pending, err := s.m.StreamStart(req)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if pending {
+		u := "http://127.0.0.1:" + s.port + "/confirm.html?id=" + job.ID
+		if err := openAppWindowSize(u, confirmWindowWidth, confirmWindowHeight); err != nil {
+			log.Printf("could not open the confirm window for stream: %v; starting immediately", err)
+			if started, serr := s.m.StartPending(job.ID, "", "", false, "", false); serr == nil {
+				job = started
+				pending = false
+				s.offerProgress(job, false)
+			}
+		}
+	} else {
+		s.offerProgress(job, false)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "id": job.ID, "pending": pending, "job": job})
+}
+
+func (s *server) handleExtStreamState(w http.ResponseWriter, r *http.Request) {
+	st, err := s.m.StreamState(r.PathValue("id"))
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "state": st})
+}
+
+func (s *server) handleExtStreamChunk(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset, err := strconv.ParseInt(q.Get("offset"), 10, 64)
+	if err != nil || offset < 0 {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "invalid offset"})
+		return
+	}
+	var total int64
+	if ts := q.Get("total"); ts != "" {
+		total, _ = strconv.ParseInt(ts, 10, 64)
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, streamMaxChunkSize))
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "chunk read failed: " + err.Error()})
+		return
+	}
+	written, cancelled, err := s.m.StreamChunk(r.PathValue("id"), offset, total, data)
+	if cancelled {
+		writeJSON(w, 410, map[string]any{"ok": false, "cancelled": true, "written": written, "error": "download cancelled"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "written": written, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "written": written, "cancelled": false})
+}
+
+func (s *server) handleExtStreamFinish(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Size int64 `json:"size"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
+	job, err := s.m.StreamFinish(r.PathValue("id"), body.Size)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "job": job})
+}
+
+func (s *server) handleExtStreamCancel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Error string `json:"error"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
+	_ = s.m.StreamCancel(r.PathValue("id"), body.Error)
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
