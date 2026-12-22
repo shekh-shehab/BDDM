@@ -428,6 +428,15 @@ fun BrowserRoot(act: BrowserActivity) {
     var snack by remember { mutableStateOf<String?>(null) }
     var fullscreenTick by remember { mutableStateOf(0) }
     var showMenu by remember { mutableStateOf(false) }
+    // Items 206 / 207: Desktop site and Translate page.
+    var desktopTick by remember { mutableStateOf(0) }
+    var translateTick by remember { mutableStateOf(0) }
+    var translateBarHidden by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        val l: (String) -> Unit = { translateTick++ }
+        PageTranslator.addListener(l)
+        onDispose { PageTranslator.removeListener(l) }
+    }
     // Item 196: QR code scanner (address bar and menu) and its result dialog for non-links.
     var showQr by remember { mutableStateOf(false) }
     var qrResult by remember { mutableStateOf<QrAction?>(null) }
@@ -843,6 +852,25 @@ fun BrowserRoot(act: BrowserActivity) {
                             trackColor = Color.Transparent,
                         )
                     }
+                    // Item 207: translate bar.
+                    run {
+                        val tLang = translateTick.let { PageTranslator.activeLang(tab.id) }
+                        if (tLang != null && !translateBarHidden && act.customView == null) {
+                            Box(Modifier.align(Alignment.TopCenter)) {
+                                TranslateBar(
+                                    lang = tLang,
+                                    failed = false,
+                                    onPick = { code ->
+                                        act.getSharedPreferences("bddm_browser", android.content.Context.MODE_PRIVATE)
+                                            .edit().putString("translateLang", code).apply()
+                                        PageTranslator.start(tab.id, act.tabViews.get(tab.id), code)
+                                    },
+                                    onShowOriginal = { PageTranslator.stop(tab.id, act.tabViews.get(tab.id)) },
+                                    onClose = { translateBarHidden = true },
+                                )
+                            }
+                        }
+                    }
                     if (suggestions.isNotEmpty() && addrFocused) {
                         SuggestionList(
                             suggestions,
@@ -927,6 +955,41 @@ fun BrowserRoot(act: BrowserActivity) {
                                     leadingIcon = { Icon(Icons.Default.VerifiedUser, null, tint = if (adOn) SuccessDark else MutedDark) },
                                     onClick = { showMenu = false; showShieldMenu = true },
                                 )
+                                // Item 207: translate this page (English by default, or the last language chosen).
+                                DropdownMenuItem(
+                                    text = { Text(if (translateTick.let { PageTranslator.activeLang(tab.id) } != null) "Translate page (on)" else "Translate page") },
+                                    leadingIcon = { Icon(Icons.Default.Translate, null) },
+                                    trailingIcon = {
+                                        if (translateTick.let { PageTranslator.activeLang(tab.id) } != null) Icon(Icons.Default.Check, "Translating")
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        if (!tab.url.startsWith("http")) { snack = "Open a page first."; return@DropdownMenuItem }
+                                        translateBarHidden = false
+                                        val lang = act.getSharedPreferences("bddm_browser", android.content.Context.MODE_PRIVATE)
+                                            .getString("translateLang", "en") ?: "en"
+                                        PageTranslator.start(tab.id, act.tabViews.get(tab.id), lang)
+                                    },
+                                )
+                                // Item 206: per-tab Desktop site.
+                                run {
+                                    val desktopOn = desktopTick.let { tab.desktopMode }
+                                    DropdownMenuItem(
+                                        text = { Text("Desktop site") },
+                                        leadingIcon = { Icon(Icons.Default.DesktopWindows, null) },
+                                        trailingIcon = {
+                                            Checkbox(checked = desktopOn, onCheckedChange = null)
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            val on = !tab.desktopMode
+                                            tab.desktopMode = on
+                                            store.saveTabs()
+                                            desktopTick++
+                                            DesktopMode.apply(act.tabViews.get(tab.id), on)
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(text = { Text("Download all videos on this page") }, onClick = {
                                     showMenu = false
                                     if (!tab.url.startsWith("http")) { snack = "Open a page first."; return@DropdownMenuItem }

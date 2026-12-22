@@ -33,6 +33,7 @@ import com.shekh.bddm.data.TabState
 import com.shekh.bddm.data.YtDlp
 import com.shekh.bddm.data.formatBytes
 import com.shekh.bddm.data.TabThumbs
+import com.shekh.bddm.data.DesktopSite
 
 /**
  * Keeps one WebView per tab so switching back (for example after a download
@@ -119,6 +120,22 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.userAgentString = FilterEngine.chromeLikeUa(settings.userAgentString)
         BrowserAuth.userAgent = settings.userAgentString
+        // Item 205: respect the page viewport (or use a wide one when the page has none) and fit wide
+        // pages to the screen; pinch to zoom in/out, without the old on-screen zoom buttons.
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+        // Item 206: per-tab "Desktop site".
+        val mobileUa = settings.userAgentString
+        DesktopMode.rememberMobileUa(this, mobileUa)
+        if (tab()?.desktopMode == true) settings.userAgentString = DesktopSite.uaFor(mobileUa, true)
+        addJavascriptInterface(DesktopMode.Bridge { tab()?.desktopMode == true }, DesktopSite.BRIDGE_NAME)
+        val desktopStart = DesktopMode.installDocumentStart(this)
+        // Item 207: built-in page translator.
+        addJavascriptInterface(PageTranslator.Bridge(tabId) { owner }, PageTranslator.BRIDGE_NAME)
+        val translateStart = PageTranslator.installDocumentStart(this)
         setLayerType(View.LAYER_TYPE_HARDWARE, null)
         cookie(tab()?.incognito == true)
         addJavascriptInterface(
@@ -171,7 +188,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
             }
             val name = URLUtil.guessFileName(dUrl, disposition, mime)
             val headers = HashMap<String, String>()
-            if (!dUa.isNullOrBlank()) headers["User-Agent"] = FilterEngine.chromeLikeUa(dUa)
+            if (!dUa.isNullOrBlank()) headers["User-Agent"] = FilterEngine.chromeLikeUa(DesktopSite.downloadUa(dUa, mobileUa))
             try { CookieManager.getInstance().getCookie(dUrl)?.let { if (it.isNotBlank()) headers["Cookie"] = it } } catch (_: Throwable) {}
             val host = AdBlocker.hostOf(dUrl) ?: ""
             val referer = t?.url?.takeIf { it.startsWith("http") && !DownloadTabPolicy.isLikelyDownloadUrl(it) }
@@ -242,6 +259,10 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (!blobStart) BlobDownloads.inject(view)
                 if (!printStart) PrintHooks.inject(view)
                 if (!fsSizeStart) FullscreenVideoHooks.inject(view)
+                if (!desktopStart) DesktopMode.inject(view)
+                if (!translateStart) PageTranslator.inject(view)
+                // Item 207: a new page starts untranslated.
+                PageTranslator.forget(tabId)
                 FullscreenVideoHooks.clear(view)
                 // Item 200: a tab whose main document is a data: PDF that WebView cannot show.
                 if (url != null && PageFiles.isDataFile(url) && !dataFileSaved.contains(url)) {
@@ -276,6 +297,8 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 BlobDownloads.inject(view)
                 PrintHooks.inject(view)
                 FullscreenVideoHooks.inject(view)
+                DesktopMode.inject(view)
+                PageTranslator.inject(view)
                 if (current()) {
                     act.ui.setProgress(tabId, 100)
                     act.refreshLayout?.isRefreshing = false

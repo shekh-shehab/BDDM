@@ -22,6 +22,8 @@ data class TabState(
     var userNavigated: Boolean = false,
     /** True when the main document was turned into a download instead of a page. */
     var mainFrameBecameDownload: Boolean = false,
+    /** Item 206: this tab shows websites as the desktop site. */
+    var desktopMode: Boolean = false,
 )
 
 data class Bookmark(val id: String, val title: String, val url: String, val added: Long)
@@ -183,6 +185,7 @@ class BrowserStore(ctx: Context, private val prefs: Prefs) {
                 url = o.optString("url"),
                 incognito = o.optBoolean("incognito"),
                 lastUsed = o.optLong("lastUsed", System.currentTimeMillis()),
+                desktopMode = o.optBoolean("desktopMode"),
             )
         }.toMutableList()
         if (list.isEmpty()) list.add(TabState())
@@ -192,7 +195,7 @@ class BrowserStore(ctx: Context, private val prefs: Prefs) {
     fun saveTabs() {
         writeArray("tabs", tabs.filter { !it.incognito }.map { t ->
             JSONObject().put("id", t.id).put("title", t.title).put("url", t.url)
-                .put("incognito", false).put("lastUsed", t.lastUsed)
+                .put("incognito", false).put("lastUsed", t.lastUsed).put("desktopMode", t.desktopMode)
         })
     }
 

@@ -16,6 +16,8 @@ import com.shekh.bddm.data.PullRefreshPolicy
 class BrowserSwipeRefresh(context: Context, private val act: BrowserActivity) : SwipeRefreshLayout(context) {
     @Volatile private var downAt = 0L
     @Volatile private var atDown = false
+    /** Item 205: true from the moment a second finger touches until the next single touch starts. */
+    private var pinching = false
 
     init {
         setOnChildScrollUpCallback { _, _ ->
@@ -38,6 +40,12 @@ class BrowserSwipeRefresh(context: Context, private val act: BrowserActivity) : 
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        // Item 205: a pinch (two fingers) zooms the page and must never start pull-to-refresh.
+        if (ev.pointerCount > 1 || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            pinching = true
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) pinching = false
+        if (pinching && !isRefreshing) return false
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             downAt = SystemClock.uptimeMillis()
             PullHooks.blocked = null
