@@ -879,11 +879,15 @@ fun BrowserRoot(act: BrowserActivity) {
                         )
                     }
                 }
-                // Item 145: bottom bar - Home, Bookmarks, Search, Tabs, Menu.
+                // Item 145: bottom bar - Home, Bookmarks, Search, Tabs, Menu. Item 211 adds Downloads beside Home.
                 Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                         BarButton(Modifier.weight(1f), onClick = { load(AddressDisplay.homeUrl(prefs.searchEngine)) }) {
                             Icon(Icons.Default.Home, "Home")
+                        }
+                        // Item 211: Downloads right beside Home opens the full download manager, the same screen the menu's Downloads item used to open.
+                        BarButton(Modifier.weight(1f), onClick = { openDownloads(act) }) {
+                            Icon(Icons.Outlined.Download, "Downloads")
                         }
                         // Tap: bookmark list. Long-press: add or remove this page.
                         BarButton(Modifier.weight(1f), onClick = { showBookmarks = true }, onLongClick = {
@@ -918,12 +922,7 @@ fun BrowserRoot(act: BrowserActivity) {
                                     IconButton(onClick = { showMenu = false; act.webView?.reload() }) { Icon(Icons.Default.Refresh, "Reload") }
                                 }
                                 HorizontalDivider()
-                                // Item 119: the downloads list lives here, not behind the app icon.
-                                DropdownMenuItem(
-                                    text = { Text(LaunchPolicy.MENU_DOWNLOADS) },
-                                    leadingIcon = { Icon(Icons.Default.Download, null) },
-                                    onClick = { showMenu = false; openDownloads(act) },
-                                )
+                                // Item 211: the Downloads menu entry moved to the bottom-bar Downloads icon beside Home.
                                 DropdownMenuItem(
                                     text = { Text("Scan QR code") },
                                     leadingIcon = { Icon(Icons.Default.QrCodeScanner, null) },
