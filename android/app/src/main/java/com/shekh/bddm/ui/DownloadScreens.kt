@@ -32,38 +32,34 @@ import com.shekh.bddm.data.*
 @Composable
 fun DownloadListScreen(
     snap: Snap,
-    query: String,
-    onQuery: (String) -> Unit,
     filter: String,
     onFilter: (String) -> Unit,
     onOpen: (Job) -> Unit,
     onAdd: () -> Unit,
-    onPaste: (String) -> Unit,
 ) {
-    val filtered = remember(snap, filter, query) {
+    // Item 210: the top search bar was removed, so the list is filtered only by the chips.
+    val filtered = remember(snap, filter) {
         snap.jobs.filter { j ->
-            val q = query.isBlank() || j.name.contains(query, true) || j.url.contains(query, true)
             val f = when (filter) {
                 "Active" -> j.status == "Downloading" || j.status == "Queued"
                 "Completed" -> j.status == "Done"
                 "Error" -> j.status == "Error"
                 else -> true
             }
-            q && f
+            f
         }
     }
     val later by LaterStore.items.collectAsState()
     val allVideo by VideoJobs.jobs.collectAsState()
-    val videos = remember(allVideo, filter, query) {
+    val videos = remember(allVideo, filter) {
         allVideo.filter { v ->
-            val q = query.isBlank() || v.title.contains(query, true) || v.url.contains(query, true)
             val f = when (filter) {
                 "Active" -> v.active
                 "Completed" -> v.status == "Done"
                 "Error" -> v.status == "Error" || v.status == "Cancelled"
                 else -> true
             }
-            q && f
+            f
         }
     }
     // Item 166: videos and regular files share one list, newest first by when they were added.
@@ -146,21 +142,7 @@ fun DownloadListScreen(
                 }
             }
         }
-        OutlinedTextField(
-            value = query,
-            onValueChange = {
-                onQuery(it)
-                if (it.trim().startsWith("http://") || it.trim().startsWith("https://")) {
-                    // leave as search; user taps Add to confirm
-                }
-            },
-            placeholder = { Text("Search or paste a link, video, or magnet", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            singleLine = true,
-            shape = RoundedCornerShape(24.dp),
-        )
-        Spacer(Modifier.height(8.dp))
+        // Item 210: the search bar above the filter chips was removed at the user's request.
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val counts = mapOf(
                 "All" to snap.jobs.size + allVideo.size,
@@ -252,10 +234,7 @@ fun DownloadListScreen(
                 }
             }
             FloatingActionButton(
-                onClick = {
-                    val t = query.trim()
-                    if (t.startsWith("http://") || t.startsWith("https://")) onPaste(t) else onAdd()
-                },
+                onClick = { onAdd() },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp),
                 containerColor = PrimaryBtn,
                 contentColor = OnPrimaryBtn,

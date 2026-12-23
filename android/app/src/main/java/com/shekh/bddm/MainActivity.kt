@@ -204,7 +204,6 @@ fun AppRoot() {
     val snapJson by EngineHolder.snap.collectAsState()
     val snap = remember(snapJson) { parseSnap(snapJson) }
     var filter by remember { mutableStateOf("All") }
-    var query by remember { mutableStateOf("") }
     var detail by remember { mutableStateOf<Job?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var addInitial by remember { mutableStateOf("") }
@@ -266,17 +265,11 @@ fun AppRoot() {
                         2 -> SettingsScreen()
                         else -> DownloadListScreen(
                             snap = snap,
-                            query = query,
-                            onQuery = { query = it },
                             filter = filter,
                             onFilter = { filter = it },
                             onOpen = { detail = it },
-                            onAdd = { addInitial = query; showAdd = true },
-                            onPaste = { url ->
-                                // Item 115: YouTube / TikTok / Instagram / Facebook links get the video details sheet.
-                                if (LinkPaste.isSupported(url)) { addInitial = url; showAdd = true }
-                                else PendingQueue.add(PendingDownload(url = url, title = url))
-                            },
+                            // Item 210: the + button always opens Add download (the search bar it read from was removed).
+                            onAdd = { addInitial = ""; showAdd = true },
                         )
                     }
                 }
