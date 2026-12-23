@@ -207,6 +207,10 @@ fun DownloadListScreen(
                                 VideoJobCard(
                                     v,
                                     onCancel = {
+                                        if (v.format == com.shekh.bddm.data.TelegramStream.FORMAT) {
+                                            com.shekh.bddm.browser.TelegramDownloads.cancel(v.id)
+                                            return@VideoJobCard
+                                        }
                                         val i = android.content.Intent(ctx, com.shekh.bddm.service.DownloadService::class.java).apply {
                                             action = com.shekh.bddm.service.DownloadService.ACTION_CANCEL
                                             putExtra(com.shekh.bddm.service.DownloadService.EXTRA_JOB_ID, v.id)
@@ -214,6 +218,10 @@ fun DownloadListScreen(
                                         androidx.core.content.ContextCompat.startForegroundService(ctx, i)
                                     },
                                     onRetry = {
+                                        if (v.format == com.shekh.bddm.data.TelegramStream.FORMAT) {
+                                            com.shekh.bddm.browser.TelegramDownloads.resume(ctx, v.id)
+                                            return@VideoJobCard
+                                        }
                                         // Bug 152: same job and file name, so the partial download continues.
                                         if (v.outputName.isNotBlank() && VideoJobs.requeue(v.id)) {
                                             Downloads.kick(ctx, v.title)
@@ -222,7 +230,9 @@ fun DownloadListScreen(
                                             Downloads.startVideo(ctx, PendingDownload(v.url, v.title, kind = PendingDownload.Kind.Video, qualityId = v.format, referer = v.referer), later = false)
                                         }
                                     },
-                                    onRemove = { VideoJobs.remove(v.id) },
+                                    onRemove = {
+                                        if (v.format == com.shekh.bddm.data.TelegramStream.FORMAT) com.shekh.bddm.browser.TelegramDownloads.remove(v.id) else VideoJobs.remove(v.id)
+                                    },
                                     onOpenFile = { FileOpener.open(ctx, v.file) },
                                     onRename = { typed -> RenamedFiles.renameVideo(v, typed) },
                                 )
@@ -319,8 +329,12 @@ private fun VideoJobCard(
         val meta = VideoMeta.text(v)
         Text(meta, fontSize = 11.sp, color = if (v.status == "Error") DangerDark else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            // Item 208: Telegram Web downloads can be paused and resumed from the saved position.
+            val tg = v.format == com.shekh.bddm.data.TelegramStream.FORMAT
+            if (v.active && tg) TextButton(onClick = { com.shekh.bddm.browser.TelegramDownloads.pause(v.id) }) { Text("Pause") }
             if (v.active) TextButton(onClick = onCancel) { Text("Cancel") }
             else {
+                if (tg && v.status == "Paused") TextButton(onClick = onRetry) { Text("Resume") }
                 // Bug 156: the card still shows the short last line; the full yt-dlp/ffmpeg error is behind Show details.
                 if (failed && v.errorDetail.isNotBlank()) TextButton(onClick = { showDetails = true }) { Text("Show details") }
                 if (failed) TextButton(onClick = onRetry) { Text(VideoMeta.retryLabel(v)) }

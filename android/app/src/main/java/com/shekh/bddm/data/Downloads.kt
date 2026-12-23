@@ -18,6 +18,12 @@ object Downloads {
      * cookies/referer/user agent so links that need the browser session still work.
      */
     fun startHttp(url: String, later: Boolean, fileName: String = "", headers: Map<String, String> = emptyMap(), ctx: Context = com.shekh.bddm.BDDMApp.instance, dirPath: String = ""): String? {
+        // Item 208: a pasted Telegram Web stream link.
+        if (TelegramStream.isStreamUrl(url)) {
+            if (later) com.shekh.bddm.browser.TelegramDownloads.startPending(ctx, PendingDownload(url = url.trim(), title = fileName, fileName = fileName, dir = dirPath), true)
+            else com.shekh.bddm.browser.TelegramDownloads.start(ctx, url.trim(), fileName, "", "", dirPath)
+            return null
+        }
         val direct = GoogleDrive.directUrl(url.trim())
         // Item 123: the notification appears the moment the download is tapped.
         if (!later) kick(ctx, fileName.ifBlank { DownloadNames.fromUrl(direct) })
@@ -38,6 +44,11 @@ object Downloads {
 
     /** Starts whatever the confirmation sheet holds. */
     fun startPending(ctx: Context, item: PendingDownload, later: Boolean) {
+        // Item 208: Telegram Web stream links are read by the Telegram Web tab itself.
+        if (TelegramStream.isStreamUrl(item.url)) {
+            com.shekh.bddm.browser.TelegramDownloads.startPending(ctx, item, later)
+            return
+        }
         when (item.kind) {
             PendingDownload.Kind.Video -> startVideo(ctx, item, later)
             else -> startHttp(item.url, later, item.customName.ifBlank { item.fileName },
@@ -56,6 +67,11 @@ object Downloads {
 
     /** Item 47: hand a link to Android's own download manager when BDDM's engine cannot fetch it. */
     fun systemFallback(ctx: Context, url: String, fileName: String = ""): Boolean {
+        // Item 208: Android's downloader gets the same HTTP 302 for Telegram Web stream links.
+        if (TelegramStream.isStreamUrl(url)) {
+            com.shekh.bddm.browser.TelegramDownloads.start(ctx, url.trim(), "", fileName, "", "")
+            return true
+        }
         return try {
             val dm = ctx.getSystemService(android.app.DownloadManager::class.java) ?: return false
             val name = fileName.ifBlank { android.webkit.URLUtil.guessFileName(url, null, null) }

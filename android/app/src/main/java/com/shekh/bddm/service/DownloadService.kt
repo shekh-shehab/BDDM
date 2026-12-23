@@ -63,7 +63,9 @@ class DownloadService : Service() {
             }
             ACTION_CANCEL -> {
                 val id = intent.getStringExtra(EXTRA_JOB_ID)
-                if (id != null) {
+                if (id != null && VideoJobs.get(id)?.format == com.shekh.bddm.data.TelegramStream.FORMAT) {
+                    com.shekh.bddm.browser.TelegramDownloads.cancel(id)
+                } else if (id != null) {
                     VideoJobs.update(id, persistNow = true) { if (it.active) it.copy(status = "Cancelled", message = "Cancelled", speed = 0.0) else it }
                     YtDlp.cancel(id)
                 }
@@ -232,6 +234,11 @@ class DownloadService : Service() {
     private fun pumpVideos() {
         for (job in VideoJobs.jobs.value) {
             if (job.status != "Queued") continue
+            // Item 208: Telegram Web downloads are read by the Telegram Web tab, not yt-dlp.
+            if (job.format == com.shekh.bddm.data.TelegramStream.FORMAT) {
+                com.shekh.bddm.browser.TelegramDownloads.resume(this, job.id)
+                continue
+            }
             if (!runningIds.add(job.id)) continue
             pendingVideos++
             val j = job

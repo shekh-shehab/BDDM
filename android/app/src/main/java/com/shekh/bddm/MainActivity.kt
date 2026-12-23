@@ -227,7 +227,15 @@ fun AppRoot() {
                 job = snap.jobs.firstOrNull { it.id == detail!!.id } ?: detail!!,
                 onBack = { detail = null },
                 onPause = { EngineHolder.engine?.pause(detail!!.id); EngineHolder.refresh() },
-                onResume = { EngineHolder.engine?.resume(detail!!.id); EngineHolder.refresh() },
+                onResume = {
+                    val d = detail!!
+                    // Item 208: an older failed Telegram Web download is retried through the Telegram Web tab.
+                    if (com.shekh.bddm.data.TelegramStream.isStreamUrl(d.url)) {
+                        com.shekh.bddm.browser.TelegramDownloads.start(ctx, d.url, "", d.name, "", d.dir)
+                    } else {
+                        EngineHolder.engine?.resume(d.id); EngineHolder.refresh()
+                    }
+                },
                 onDelete = { also ->
                     val renamed = com.shekh.bddm.data.RenamedFiles.pathFor(detail!!.id)
                     EngineHolder.engine?.delete(detail!!.id, also)

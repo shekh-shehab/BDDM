@@ -67,6 +67,7 @@ class TabWebViews {
 
     fun remove(id: String) {
         lastGesture.remove(id)
+        TelegramDownloads.unregister(id)
         val wv = views.remove(id) ?: return
         (wv.parent as? ViewGroup)?.removeView(wv)
         try {
@@ -108,6 +109,9 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
     fun current(): Boolean = store.tabs.getOrNull(store.currentIndex())?.id == tabId
     return WebView(context).apply {
         val owner = this
+        // Item 208: Telegram Web tabs can read their own stream videos for BDDM.
+        TelegramDownloads.register(tabId, this)
+        addJavascriptInterface(TelegramDownloads.Bridge(), TelegramDownloads.BRIDGE_NAME)
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -245,6 +249,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 }
                 view?.post { act.ui.onHistoryChanged() }
                 ad.resetPageCount()
+                TelegramDownloads.pageStarted(tabId)
                 if (current()) act.ui.setBlocked(0)
                 val t = tab() ?: return
                 // Item 177: the page changed. Some navigations never show up as a main-frame request, and the
