@@ -809,32 +809,45 @@ fun BrowserRoot(act: BrowserActivity) {
                             }
                         }
                         // Item 146: BDDM's own download catcher, with the number of items found on this page.
+                        // Item 213: the outer box is NOT clipped, so the count badge in its top-end corner
+                        // is drawn in full. The circle clip/background lives only on the inner 34dp button.
                         Box(
-                            Modifier.size(36.dp).clip(CircleShape)
-                                .background(if (badge > 0) c.accentContainer else Color.Transparent)
-                                .clickable { onCatcherTap() },
+                            Modifier.size(40.dp).clickable { onCatcherTap() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (probing) {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = c.accent)
-                            } else {
-                                Icon(
-                                    Icons.Default.Download,
-                                    "Find downloads on this page",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = if (badge > 0) c.accent else c.textSecondary,
-                                )
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(if (badge > 0) c.accentContainer else Color.Transparent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (probing) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = c.accent)
+                                } else {
+                                    Icon(
+                                        Icons.Default.Download,
+                                        "Find downloads on this page",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = if (badge > 0) c.accent else c.textSecondary,
+                                    )
+                                }
                             }
                             if (badge > 0 && !probing) {
-                                Text(
-                                    CatcherBadge.text(badge),
-                                    style = TabularNumeralStyle,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = c.onAccent,
-                                    modifier = Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp)
-                                        .clip(CircleShape).background(c.accent).padding(horizontal = 5.dp),
-                                )
+                                Box(
+                                    Modifier.align(Alignment.TopEnd)
+                                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                        .clip(CircleShape).background(c.accent)
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        CatcherBadge.text(badge),
+                                        style = TabularNumeralStyle,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = c.onAccent,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
