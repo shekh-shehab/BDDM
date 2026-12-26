@@ -1,4 +1,4 @@
-BDDM 1.7.0 - installing on a Windows computer
+BDDM 1.7.1 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,7 +92,15 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.7.0
+3. What is new in 1.7.1
+-----------------------
+The "Download complete" window now closes by itself 10 seconds after it
+opens. A small "Closes in 10s" countdown under the buttons shows the time
+left. Clicking Open, Open folder or Close, or closing the window, stops
+the countdown; after Open or Open folder the window stays open until you
+close it.
+
+3a. What is new in 1.7.0
 -----------------------
 Fixed: Telegram Web K multi-quality (HLS) videos where the player uses a
 blob: URL now download cleanly when clicking the "Download with BDDM"

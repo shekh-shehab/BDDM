@@ -15,6 +15,9 @@
   .check { width: 48px; height: 48px; border-radius: 50%; background: var(--bg-success); color: var(--text-success); display: flex; align-items: center; justify-content: center; font-size: 26px; margin: 0 auto 8px; font-weight: 700; }
   h1 { font-size: 14px; font-weight: 600; margin: 0; }
   .actions-row { justify-content: center; margin-top: 12px; }
+  /* Item 212: subtle auto-close countdown. Fixed width keeps the layout steady. */
+  .autoclose { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; min-height: 15px; }
+  .autoclose[hidden] { visibility: hidden; display: block; }
 </style>
 </head>
 <body>
@@ -28,6 +31,7 @@
     <button type="button" class="pill" id="folder">Open folder</button>
     <button type="button" class="pill" id="close">Close</button>
   </div>
+  <p class="autoclose" id="autoclose">Closes in 10s</p>
   <p class="hint" id="err" style="color:var(--text-danger);margin-top:8px"></p>
 </div>
 <script src="fit.js"></script>
@@ -74,15 +78,65 @@ function duration(start, end) {
   } catch (e) { $("err").textContent = e.message; }
   if (window.bddmFitWindow) bddmFitWindow();
 })();
+
+// Item 212: the Download complete dialog closes by itself 10 seconds after
+// it opens. The auto-close uses window.close(), the same path as the Close
+// button (the WebView2 host turns it into "bddm:close"). Any action by the
+// user (Open, Open folder, Close) or closing the window cancels the timer.
+const AUTO_CLOSE_MS = 10000;
+let autoCloseTimer = 0;
+let autoCloseTick = 0;
+let autoCloseDeadline = 0;
+let autoCloseDone = false; // cancelled or already closing
+let closeRequested = false;
+
+function stopAutoCloseTimers() {
+  if (autoCloseTimer) { clearTimeout(autoCloseTimer); autoCloseTimer = 0; }
+  if (autoCloseTick) { clearInterval(autoCloseTick); autoCloseTick = 0; }
+}
+function cancelAutoClose() {
+  autoCloseDone = true;
+  stopAutoCloseTimers();
+  const el = $("autoclose");
+  if (el) el.hidden = true;
+}
+function requestClose() {
+  if (closeRequested) return;
+  closeRequested = true;
+  cancelAutoClose();
+  window.close();
+}
+function updateCountdown() {
+  if (autoCloseDone) return;
+  const left = Math.max(0, Math.ceil((autoCloseDeadline - Date.now()) / 1000));
+  const el = $("autoclose");
+  if (el) el.textContent = "Closes in " + left + "s";
+}
+function startAutoClose() {
+  autoCloseDeadline = Date.now() + AUTO_CLOSE_MS;
+  updateCountdown();
+  autoCloseTick = setInterval(updateCountdown, 250);
+  autoCloseTimer = setTimeout(() => {
+    autoCloseTimer = 0;
+    if (autoCloseDone) return;
+    requestClose();
+  }, AUTO_CLOSE_MS);
+}
+
 $("open").onclick = async () => {
+  cancelAutoClose();
   $("err").textContent = "";
   try { await api("/api/jobs/" + encodeURIComponent(id) + "/openfile", {}); } catch (e) { $("err").textContent = e.message; }
 };
 $("folder").onclick = async () => {
+  cancelAutoClose();
   $("err").textContent = "";
   try { await api("/api/jobs/" + encodeURIComponent(id) + "/open", {}); } catch (e) { $("err").textContent = e.message; }
 };
-$("close").onclick = () => window.close();
+$("close").onclick = () => requestClose();
+window.addEventListener("pagehide", () => { autoCloseDone = true; stopAutoCloseTimers(); });
+window.addEventListener("beforeunload", () => { autoCloseDone = true; stopAutoCloseTimers(); });
+startAutoClose();
 </script>
 </body>
 </html>
