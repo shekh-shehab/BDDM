@@ -10,7 +10,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.shekh.bddm.data.OpenRequest
+import com.shekh.bddm.ui.BDDMTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -21,7 +23,7 @@ fun OpenSiteSheet(
     onDismiss: () -> Unit,
 ) {
     var always by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BDDMTheme.colors.surface, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding()) {
             Text("Open this site?", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
             Spacer(Modifier.height(8.dp))
@@ -56,8 +58,8 @@ fun OpenSiteSheet(
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = { onBlock(always) }, modifier = Modifier.weight(1f)) { Text("Block") }
-                Button(onClick = { onOpen(always) }, modifier = Modifier.weight(1f)) { Text("Open") }
+                OutlinedButton(onClick = { onBlock(always) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("Block") }
+                Button(onClick = { onOpen(always) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("Open") }
             }
             Spacer(Modifier.height(16.dp))
         }

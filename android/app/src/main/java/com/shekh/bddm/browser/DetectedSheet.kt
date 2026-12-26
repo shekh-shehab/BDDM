@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shekh.bddm.data.*
+import com.shekh.bddm.ui.BDDMTheme
 
 /** What the user picked: one quality of one video. `audioOnly` converts to MP3. */
 data class MediaPick(val group: MediaGroup, val option: QualityOption, val audioOnly: Boolean = false, val customName: String = "")
@@ -66,7 +67,7 @@ fun DetectedMediaSheet(
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BDDMTheme.colors.surface, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), sheetState = sheet) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

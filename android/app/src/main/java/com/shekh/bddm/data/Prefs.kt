@@ -3,14 +3,23 @@ package com.shekh.bddm.data
 import android.content.Context
 import android.os.Environment
 import org.json.JSONObject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
 class Prefs(private val ctx: Context) {
     private val sp = ctx.getSharedPreferences("bddm", Context.MODE_PRIVATE)
 
+    private val _themeFlow = MutableStateFlow(sp.getString("theme", "dark") ?: "dark")
+    val themeFlow: StateFlow<String> = _themeFlow.asStateFlow()
+
     var theme: String
         get() = sp.getString("theme", "dark") ?: "dark"
-        set(v) { sp.edit().putString("theme", v).apply() }
+        set(v) {
+            sp.edit().putString("theme", v).apply()
+            _themeFlow.value = v
+        }
 
     var wifiOnly: Boolean
         get() = sp.getBoolean("wifiOnly", false)

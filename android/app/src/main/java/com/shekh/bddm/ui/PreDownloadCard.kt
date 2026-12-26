@@ -1,6 +1,7 @@
 package com.shekh.bddm.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,7 +69,8 @@ private fun FolderPicker(folder: String, folders: List<Pair<String, String>>, on
     Box {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                .background(BDDMTheme.colors.neutral)
+                .border(1.dp, BDDMTheme.colors.border, RoundedCornerShape(14.dp))
                 .clickable(enabled = folders.isNotEmpty()) { open = true }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -97,11 +99,12 @@ private fun FolderPicker(folder: String, folders: List<Pair<String, String>>, on
 private fun InfoTile(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
         modifier.clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+            .background(BDDMTheme.colors.neutral)
+            .border(1.dp, BDDMTheme.colors.border, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(value, style = TabularNumeralStyle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = BDDMTheme.colors.text, maxLines = 1)
     }
 }
 

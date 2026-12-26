@@ -1,6 +1,8 @@
 package com.shekh.bddm.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -132,7 +134,7 @@ fun PhoneLinkCard() {
         )
     }
 
-    Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = BDDMTheme.colors.surface), border = BorderStroke(1.dp, BDDMTheme.colors.border), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Text("Phone link", fontWeight = FontWeight.SemiBold)
             Text("Pair this phone with BDDM on your PC. Everything is encrypted end to end.",
@@ -147,7 +149,7 @@ fun PhoneLinkCard() {
                 Button(onClick = { message = null; scanning = true }, enabled = !busy) { Text("Scan QR code") }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (s.confirmed) Color(0xFF22A35A) else Color(0xFFE0A100)))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (s.confirmed) BDDMTheme.colors.success else BDDMTheme.colors.warning))
                     Spacer(Modifier.width(10.dp))
                     Text(if (s.confirmed) "Paired with PC" else "Paired, waiting for PC", fontWeight = FontWeight.Medium)
                 }
@@ -215,9 +217,9 @@ private fun ago(t: Long): String {
 @Composable
 private fun SentRow(l: OutLink, onRetry: () -> Unit) {
     val (label, color) = when (l.state) {
-        SendState.WAITING -> "Waiting for internet" to Color(0xFFE0A100)
-        SendState.SENT -> "Sent. PC will download it when it is online" to Color(0xFF2F6FED)
-        SendState.DELIVERED -> "Delivered to PC" to Color(0xFF22A35A)
+        SendState.WAITING -> "Waiting for internet" to BDDMTheme.colors.warning
+        SendState.SENT -> "Sent. PC will download it when it is online" to BDDMTheme.colors.accent
+        SendState.DELIVERED -> "Delivered to PC" to BDDMTheme.colors.success
         SendState.FAILED -> (l.error.ifBlank { "Could not send" }) to MaterialTheme.colorScheme.error
         SendState.EXPIRED -> "Expired: the PC did not pick it up in 30 days" to MaterialTheme.colorScheme.error
     }

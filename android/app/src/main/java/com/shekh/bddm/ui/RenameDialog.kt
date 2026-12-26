@@ -1,6 +1,7 @@
 package com.shekh.bddm.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -37,6 +38,8 @@ fun RenameDialog(
     fun submit() { error = onConfirm(value.text.trim()) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = BDDMTheme.colors.surface,
+        shape = RoundedCornerShape(22.dp),
         title = { Text(title) },
         text = {
             Column {
@@ -45,6 +48,7 @@ fun RenameDialog(
                     onValueChange = { value = it; error = null },
                     label = { Text("Name") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     isError = error != null,
                     suffix = if (ext.isNotEmpty()) ({ Text(".$ext") }) else null,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

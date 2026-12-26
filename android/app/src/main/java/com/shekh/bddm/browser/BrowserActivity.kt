@@ -56,6 +56,7 @@ import com.shekh.bddm.ShareActivity
 import com.shekh.bddm.data.*
 import com.shekh.bddm.service.DownloadService
 import com.shekh.bddm.ui.BDDMTheme
+import com.shekh.bddm.ui.TabularNumeralStyle
 import com.shekh.bddm.ui.QrScannerDialog
 import com.shekh.bddm.data.QrAction
 import com.shekh.bddm.data.QrResultParser
@@ -710,7 +711,9 @@ fun BrowserRoot(act: BrowserActivity) {
     val bookmarked = remember(tab.url, bookmarkTick) { store.isBookmarked(tab.url) }
     val tabCount = tabTick.let { store.tabs.size }
 
-    BDDMTheme(prefs.theme) {
+    val currentTheme by prefs.themeFlow.collectAsState()
+    BDDMTheme(currentTheme) {
+        val c = BDDMTheme.colors
         Box(Modifier.fillMaxSize()) {
         Scaffold(snackbarHost = { SnackbarHost(snackHost) }) { pad ->
             Column(Modifier.fillMaxSize().padding(pad).background(MaterialTheme.colorScheme.background)) {
@@ -719,14 +722,21 @@ fun BrowserRoot(act: BrowserActivity) {
                 val domain = AddressDisplay.domain(address)
                 val badge = remember(detected) { CatcherBadge.count(detected) }
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(50.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    color = c.surface,
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = if (addrFocused) 1.5.dp else 1.dp,
+                        color = if (addrFocused) c.accent else c.border,
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp).height(48.dp),
                 ) {
-                    Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxSize().padding(start = 15.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val isHttps = !showFull && AddressDisplay.isSecure(address)
                         Icon(
-                            if (!showFull && AddressDisplay.isSecure(address)) Icons.Default.Lock else Icons.Default.Search,
-                            null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (isHttps) Icons.Default.Lock else Icons.Default.Search,
+                            null,
+                            modifier = Modifier.size(16.dp),
+                            tint = if (isHttps) c.success else c.textSecondary,
                         )
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
@@ -800,21 +810,31 @@ fun BrowserRoot(act: BrowserActivity) {
                         }
                         // Item 146: BDDM's own download catcher, with the number of items found on this page.
                         Box(
-                            Modifier.size(38.dp).clip(CircleShape)
-                                .background(if (badge > 0) TextAccentDark.copy(alpha = 0.22f) else Color.Transparent)
+                            Modifier.size(36.dp).clip(CircleShape)
+                                .background(if (badge > 0) c.accentContainer else Color.Transparent)
                                 .clickable { onCatcherTap() },
                             contentAlignment = Alignment.Center,
                         ) {
                             if (probing) {
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = c.accent)
                             } else {
-                                Icon(Icons.Default.Download, "Find downloads on this page",
-                                    tint = if (badge > 0) TextAccentDark else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(
+                                    Icons.Default.Download,
+                                    "Find downloads on this page",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (badge > 0) c.accent else c.textSecondary,
+                                )
                             }
                             if (badge > 0 && !probing) {
-                                Text(CatcherBadge.text(badge), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                                Text(
+                                    CatcherBadge.text(badge),
+                                    style = TabularNumeralStyle,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = c.onAccent,
                                     modifier = Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp)
-                                        .clip(CircleShape).background(TextAccentDark).padding(horizontal = 5.dp))
+                                        .clip(CircleShape).background(c.accent).padding(horizontal = 5.dp),
+                                )
                             }
                         }
                     }
@@ -880,7 +900,9 @@ fun BrowserRoot(act: BrowserActivity) {
                     }
                 }
                 // Item 145: bottom bar - Home, Bookmarks, Search, Tabs, Menu. Item 211 adds Downloads beside Home.
-                Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
+                    Surface(color = c.surface, tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                         BarButton(Modifier.weight(1f), onClick = { load(AddressDisplay.homeUrl(prefs.searchEngine)) }) {
                             Icon(Icons.Default.Home, "Home")
@@ -899,7 +921,7 @@ fun BrowserRoot(act: BrowserActivity) {
                             }
                         }) {
                             Icon(if (bookmarked) Icons.Default.Star else Icons.Default.StarBorder, "Bookmarks",
-                                tint = if (bookmarked) TextAccentDark else LocalContentColor.current)
+                                tint = if (bookmarked) c.accent else c.text)
                         }
                         BarButton(Modifier.weight(1f), onClick = { focusAddress() }) { Icon(Icons.Default.Search, "Search") }
                         BarButton(Modifier.weight(1f), onClick = {
@@ -908,10 +930,10 @@ fun BrowserRoot(act: BrowserActivity) {
                             showTabs = true
                         }) {
                             Box(
-                                Modifier.size(26.dp).clip(RoundedCornerShape(7.dp))
-                                    .border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(7.dp)),
+                                Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
+                                    .border(1.6.dp, c.text, RoundedCornerShape(7.dp)),
                                 contentAlignment = Alignment.Center,
-                            ) { Text("$tabCount", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            ) { Text("$tabCount", style = TabularNumeralStyle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.text) }
                         }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             IconButton(onClick = { showMenu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
@@ -951,7 +973,7 @@ fun BrowserRoot(act: BrowserActivity) {
                                 )
                                 DropdownMenuItem(
                                     text = { Text(if (blocked > 0) "Ad blocker ($blocked blocked)" else "Ad blocker") },
-                                    leadingIcon = { Icon(Icons.Default.VerifiedUser, null, tint = if (adOn) SuccessDark else MutedDark) },
+                                    leadingIcon = { Icon(Icons.Default.VerifiedUser, null, tint = if (adOn) c.success else c.muted) },
                                     onClick = { showMenu = false; showShieldMenu = true },
                                 )
                                 // Item 207: translate this page (English by default, or the last language chosen).
@@ -1009,6 +1031,7 @@ fun BrowserRoot(act: BrowserActivity) {
                                 })
                             }
                         }
+                    }
                     }
                 }
             }

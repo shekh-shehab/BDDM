@@ -106,7 +106,7 @@ fun AddLinkSheet(
     val isSocial = site != null
     val canStart = if (isSocial) state is LinkPaste.State.Ready && picked.isNotBlank() else url?.startsWith("http") == true
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BDDMTheme.colors.surface, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding()) {
             Text("Add download", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
             Spacer(Modifier.height(12.dp))

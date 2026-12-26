@@ -10,11 +10,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -220,7 +227,8 @@ fun AppRoot() {
         host?.leaveToBrowser()
     }
 
-    BDDMTheme(prefs.theme) {
+    val currentTheme by prefs.themeFlow.collectAsState()
+    BDDMTheme(currentTheme) {
         if (detail != null) {
             DetailScreen(
                 job = snap.jobs.firstOrNull { it.id == detail!!.id } ?: detail!!,
@@ -248,15 +256,46 @@ fun AppRoot() {
             )
         } else {
             Scaffold(
+                containerColor = BDDMTheme.colors.page,
                 bottomBar = {
-                    NavigationBar {
-                        NavigationBarItem(selected = tab == 0, onClick = { tab = 0 },
-                            icon = { Icon(Icons.Outlined.Download, null) }, label = { Text("Downloads") })
-                        NavigationBarItem(selected = false, onClick = {
-                            (ctx as? MainActivity)?.leaveToBrowser()
-                        }, icon = { Icon(Icons.Outlined.Language, null) }, label = { Text("Browser") })
-                        NavigationBarItem(selected = tab == 2, onClick = { tab = 2 },
-                            icon = { Icon(Icons.Outlined.Settings, null) }, label = { Text("Settings") })
+                    val c = BDDMTheme.colors
+                    Column {
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.fillMaxWidth().height(1.dp).background(c.border)
+                        )
+                        NavigationBar(
+                            containerColor = c.surface,
+                            tonalElevation = 0.dp,
+                        ) {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = c.accent,
+                                selectedTextColor = c.accent,
+                                indicatorColor = c.accentContainer,
+                                unselectedIconColor = c.textSecondary,
+                                unselectedTextColor = c.textSecondary,
+                            )
+                            NavigationBarItem(
+                                selected = tab == 0,
+                                onClick = { tab = 0 },
+                                colors = navColors,
+                                icon = { Icon(if (tab == 0) Icons.Filled.Download else Icons.Outlined.Download, null) },
+                                label = { Text("Downloads") },
+                            )
+                            NavigationBarItem(
+                                selected = false,
+                                onClick = { (ctx as? MainActivity)?.leaveToBrowser() },
+                                colors = navColors,
+                                icon = { Icon(Icons.Outlined.Language, null) },
+                                label = { Text("Browser") },
+                            )
+                            NavigationBarItem(
+                                selected = tab == 2,
+                                onClick = { tab = 2 },
+                                colors = navColors,
+                                icon = { Icon(if (tab == 2) Icons.Filled.Settings else Icons.Outlined.Settings, null) },
+                                label = { Text("Settings") },
+                            )
+                        }
                     }
                 }
             ) { pad ->

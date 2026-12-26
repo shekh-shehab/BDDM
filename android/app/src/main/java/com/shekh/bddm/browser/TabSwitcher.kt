@@ -37,16 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shekh.bddm.data.TabState
-import com.shekh.bddm.ui.PageDark
-import com.shekh.bddm.ui.SurfaceDark
-import com.shekh.bddm.ui.TextAccentDark
-import com.shekh.bddm.ui.TextDark
-
-private val SwitcherBg = Color(0xFF0E1013)
-private val CardBg = Color(0xFF1B1E24)
-private val PillBg = Color(0xFF1A1D22)
-private val ActiveBorder = Color(0xFFB7C9F0)
-private val FabBlue = Color(0xFF3D7EFF)
+import com.shekh.bddm.ui.BDDMTheme
+import com.shekh.bddm.ui.TabularNumeralStyle
 
 @Composable
 fun TabSwitcher(
@@ -67,6 +59,7 @@ fun TabSwitcher(
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
+    val c = BDDMTheme.colors
     var confirmCloseAll by remember { mutableStateOf(false) }
 
     val visible = tabs.filter { it.incognito == incognitoSpace }
@@ -90,7 +83,7 @@ fun TabSwitcher(
         centeredOnOpen = true
     }
 
-    Box(Modifier.fillMaxSize().background(SwitcherBg).statusBarsPadding().navigationBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(c.page).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -100,18 +93,18 @@ fun TabSwitcher(
                     if (incognitoSpace) "Private ($count)" else "Tabs ($count)",
                     fontSize = 28.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = TextDark,
+                    color = c.text,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { searchOpen = !searchOpen }) { Icon(Icons.Default.Search, "Search tabs", tint = TextDark) }
+                IconButton(onClick = { searchOpen = !searchOpen }) { Icon(Icons.Default.Search, "Search tabs", tint = c.text) }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu", tint = TextDark) }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu", tint = c.text) }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("Close all") }, onClick = { menu = false; confirmCloseAll = true })
                         DropdownMenuItem(text = { Text("Close other tabs") }, onClick = { menu = false; onCloseOthers() })
                     }
                 }
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Close", tint = TextDark) }
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Close", tint = c.text) }
             }
             if (searchOpen) {
                 OutlinedTextField(
@@ -127,7 +120,7 @@ fun TabSwitcher(
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text(
                         if (incognitoSpace) "No private tabs" else "No tabs",
-                        color = Color(0xFF8B93A0),
+                        color = c.textSecondary,
                     )
                 }
             } else {
@@ -156,9 +149,9 @@ fun TabSwitcher(
         FloatingActionButton(
             onClick = { onNewTab(incognitoSpace) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 96.dp),
-            containerColor = FabBlue,
+            containerColor = c.accent,
             contentColor = Color.White,
-            shape = CircleShape,
+            shape = RoundedCornerShape(16.dp),
         ) { Icon(Icons.Default.Add, "New tab") }
 
         Row(
@@ -166,7 +159,8 @@ fun TabSwitcher(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 20.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(PillBg)
+                .background(c.surface)
+                .border(1.dp, c.border, RoundedCornerShape(28.dp))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -174,29 +168,30 @@ fun TabSwitcher(
             PillIcon(selected = !incognitoSpace, onClick = { if (incognitoSpace) onToggleIncognitoSpace() }) {
                 Box(
                     Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
-                        .then(if (!incognitoSpace) Modifier.background(Color(0xFF2A2E36)) else Modifier)
-                        .border(1.dp, Color(0xFF8B93A0), RoundedCornerShape(8.dp)),
+                        .then(if (!incognitoSpace) Modifier.background(c.accentContainer) else Modifier)
+                        .border(1.5.dp, if (!incognitoSpace) c.accent else c.textSecondary, RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         "${tabs.count { !it.incognito }}",
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextDark,
+                        style = TabularNumeralStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!incognitoSpace) c.onAccentContainer else c.textSecondary,
                     )
                 }
             }
             PillIcon(selected = incognitoSpace, onClick = { if (!incognitoSpace) onToggleIncognitoSpace() }) {
-                Icon(Icons.Outlined.VisibilityOff, "Private tabs", tint = if (incognitoSpace) TextAccentDark else Color(0xFFB0B6C0), modifier = Modifier.size(26.dp))
+                Icon(Icons.Outlined.VisibilityOff, "Private tabs", tint = if (incognitoSpace) c.accent else c.textSecondary, modifier = Modifier.size(26.dp))
             }
             PillIcon(selected = false, onClick = { onMessage("Tab groups are not in this version yet.") }) {
-                Icon(Icons.Default.GridView, "Tab groups", tint = Color(0xFFB0B6C0), modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.GridView, "Tab groups", tint = c.textSecondary, modifier = Modifier.size(26.dp))
             }
             PillIcon(selected = false, onClick = { onMessage("Tab sync is not available yet.") }) {
-                Icon(Icons.Default.Cloud, "Synced tabs", tint = Color(0xFFB0B6C0), modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.Cloud, "Synced tabs", tint = c.textSecondary, modifier = Modifier.size(26.dp))
             }
             PillIcon(selected = false, onClick = { confirmCloseAll = true }) {
-                Icon(Icons.Default.Delete, "Close all", tint = Color(0xFFB0B6C0), modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.Delete, "Close all", tint = c.textSecondary, modifier = Modifier.size(26.dp))
             }
         }
     }
@@ -204,6 +199,8 @@ fun TabSwitcher(
     if (confirmCloseAll) {
         AlertDialog(
             onDismissRequest = { confirmCloseAll = false },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(22.dp),
             title = { Text(if (incognitoSpace) "Close all private tabs?" else "Close all tabs?") },
             confirmButton = {
                 TextButton(onClick = { confirmCloseAll = false; onCloseAll() }) { Text("Close all") }
@@ -248,14 +245,15 @@ private fun TabCard(
     onSelect: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val c = BDDMTheme.colors
+    val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .aspectRatio(0.78f)
             .clip(shape)
-            .background(CardBg)
-            .then(if (active) Modifier.border(3.dp, ActiveBorder, shape) else Modifier)
+            .background(c.surface)
+            .then(if (active) Modifier.border(2.dp, c.accent, shape) else Modifier.border(1.dp, c.border, shape))
             .clickable(onClick = onSelect)
     ) {
         Row(
@@ -265,14 +263,14 @@ private fun TabCard(
             if (favicon != null) {
                 Image(favicon.asImageBitmap(), null, modifier = Modifier.size(16.dp).clip(RoundedCornerShape(3.dp)))
             } else {
-                Box(Modifier.size(16.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF3A414C)))
+                Box(Modifier.size(16.dp).clip(RoundedCornerShape(3.dp)).background(c.neutral))
             }
             Spacer(Modifier.width(6.dp))
             Text(
                 tab.title.ifBlank { if (tab.incognito) "Private tab" else "New tab" },
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = TextDark,
+                color = c.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -280,14 +278,14 @@ private fun TabCard(
             Icon(
                 Icons.Default.Close,
                 "Close tab",
-                tint = Color(0xFFD0D4DC),
+                tint = c.textSecondary,
                 modifier = Modifier.size(28.dp).clickable(onClick = onClose).padding(4.dp),
             )
         }
         Box(
             Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceDark)
+                .background(c.neutral)
         ) {
             if (thumb != null) {
                 Image(
@@ -300,7 +298,7 @@ private fun TabCard(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         tab.url.ifBlank { "Blank tab" }.removePrefix("https://").removePrefix("http://"),
-                        color = Color(0xFF8B93A0),
+                        color = c.textSecondary,
                         fontSize = 11.sp,
                         maxLines = 3,
                     )
