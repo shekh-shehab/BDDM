@@ -460,7 +460,14 @@ async function handleOverlayDownload(msg, sender) {
   const tabUrl = (tab && isWebUrl(tab.url) ? tab.url : "") || (msg && msg.tabUrl) || "";
   const frameUrl = (msg && msg.frameUrl) || (sender && sender.url) || "";
   await loadTabs();
-  const list = (tab && tabVideos.get(tab.id) && tabVideos.get(tab.id).list) || [];
+  let list = (tab && tabVideos.get(tab.id) && tabVideos.get(tab.id).list) || [];
+  if (tab && isWebUrl(tabUrl) && typeof isTelegramWebHost === "function" && isTelegramWebHost(hostOf(tabUrl)) && typeof scanTelegramTabVideos === "function") {
+    const hasTg = list.some((x) => x && x.kind === "telegram");
+    if (!hasTg) {
+      const scanned = await scanTelegramTabVideos(tab.id);
+      if (scanned && scanned.length) list = list.concat(scanned);
+    }
+  }
   const target = overlayClickTarget({
     tabUrl, frameUrl,
     canonicalUrl: (msg && msg.canonicalUrl) || "",

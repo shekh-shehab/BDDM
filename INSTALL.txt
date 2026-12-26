@@ -1,4 +1,4 @@
-BDDM 1.6.9 - installing on a Windows computer
+BDDM 1.7.0 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,7 +92,24 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.6.9
+3. What is new in 1.7.0
+-----------------------
+Fixed: Telegram Web K multi-quality (HLS) videos where the player uses a
+blob: URL now download cleanly when clicking the "Download with BDDM"
+button on the video. The extension captures the Telegram HLS/stream URL
+in the page's MAIN world and streams it through Telegram's Service Worker,
+giving visible feedback if an error occurs.
+
+Redesigned PC UI: refreshed Light and Dark themes with elevated cards,
+cleaner typography and tabular numerals, a polished sidebar with active
+pills and count badges, refined metric cards, sleeker progress bars, and
+cohesive dialogs across all BDDM windows.
+
+The browser extension is 1.7.0. In Chrome, Edge and Brave open the
+extensions page and press Reload on the BDDM extension. Then reload any
+open Telegram Web tab.
+
+3a. What is new in 1.6.9
 -----------------------
 Fixed: Telegram Web video downloads with BDDM PC could fail with
 "The download failed: Telegram stream returned HTTP 302". In Chrome and
@@ -106,7 +123,7 @@ The browser extension is 1.6.9. In Chrome, Edge and Brave open the
 extensions page and press Reload on the BDDM extension. Then reload the
 Telegram Web tab.
 
-3a. What is new in 1.6.8
+3b. What is new in 1.6.8
 -----------------------
 Fixed: Telegram Web (web.telegram.org) videos can now be downloaded with
 BDDM PC. Telegram Web streams videos through an in-tab Service Worker, so

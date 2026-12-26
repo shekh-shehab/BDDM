@@ -61,7 +61,7 @@
     return { host, pathname, query };
   }
 
-  function isTelegramStreamUrl(rawUrl) {
+  function isTelegramDirectStreamUrl(rawUrl) {
     const parts = splitHttpUrl(rawUrl);
     if (!parts || !isTelegramWebHost(parts.host)) return false;
     const p = parts.pathname.toLowerCase();
@@ -72,6 +72,73 @@
       p.startsWith("/z/progressive/") ||
       p.startsWith("/progressive/")
     );
+  }
+
+  function isTelegramHlsPlaylistUrl(rawUrl) {
+    const parts = splitHttpUrl(rawUrl);
+    if (!parts || !isTelegramWebHost(parts.host)) return false;
+    const p = parts.pathname.toLowerCase();
+    return (
+      p.startsWith("/k/hls/") ||
+      p.startsWith("/hls/") ||
+      p.startsWith("/k/hls_quality_file/") ||
+      p.startsWith("/hls_quality_file/")
+    );
+  }
+
+  function isTelegramHlsUrl(rawUrl) {
+    if (isTelegramHlsPlaylistUrl(rawUrl)) return true;
+    const parts = splitHttpUrl(rawUrl);
+    if (!parts || !isTelegramWebHost(parts.host)) return false;
+    const p = parts.pathname.toLowerCase();
+    return p.startsWith("/k/hls_stream/") || p.startsWith("/hls_stream/");
+  }
+
+  function isTelegramStreamUrl(rawUrl) {
+    return isTelegramDirectStreamUrl(rawUrl) || isTelegramHlsUrl(rawUrl);
+  }
+
+  function extractWebKPayload(pathname) {
+    const low = pathname.toLowerCase();
+    const markers = ["/stream/", "/hls_quality_file/", "/hls_stream/", "/hls/"];
+    for (const marker of markers) {
+      const idx = low.indexOf(marker);
+      if (idx >= 0) {
+        return {
+          marker,
+          prefix: pathname.slice(0, idx),
+          payload: pathname.slice(idx + marker.length),
+        };
+      }
+    }
+    return null;
+  }
+
+  function parseWebKPayloadJson(payload) {
+    const candidates = [payload];
+    try {
+      const dec = decodeURIComponent(payload);
+      if (dec !== payload) candidates.push(dec);
+    } catch (e) { /* keep raw */ }
+    for (const c of candidates) {
+      try {
+        const obj = JSON.parse(c);
+        if (obj && typeof obj === "object") return obj;
+      } catch (e) { /* try next */ }
+    }
+    return null;
+  }
+
+  function telegramHlsToStreamUrl(rawUrl) {
+    if (!isTelegramHlsUrl(rawUrl)) return "";
+    const parts = splitHttpUrl(rawUrl);
+    if (!parts) return "";
+    const ex = extractWebKPayload(parts.pathname);
+    if (!ex || !ex.payload) return "";
+    const parsed = parseWebKPayloadJson(ex.payload);
+    if (!parsed || (!parsed.location && !(parsed.dcId && parsed.size))) return "";
+    const scheme = String(rawUrl || "").trim().toLowerCase().startsWith("http://") ? "http://" : "https://";
+    return scheme + parts.host + ex.prefix + "/stream/" + ex.payload;
   }
 
   function mimeToExt(mimeType) {
@@ -111,12 +178,12 @@
     let dcId = 0;
     let docId = "";
 
-    const streamIdx = low.indexOf("/stream/");
+    const webk = extractWebKPayload(pathname);
     const progIdx = low.indexOf("/progressive/");
 
-    if (streamIdx >= 0) {
+    if (webk) {
       variant = "webk";
-      const payload = pathname.slice(streamIdx + "/stream/".length);
+      const payload = webk.payload;
       const candidates = [payload];
       try {
         const dec = decodeURIComponent(payload);
@@ -184,6 +251,8 @@
       mimeType,
       dcId,
       docId,
+      isHls: isTelegramHlsUrl(rawUrl),
+      isHlsPlaylist: isTelegramHlsPlaylistUrl(rawUrl),
     };
   }
 
@@ -436,10 +505,228 @@
     return { totalBytes: offset, totalSize: total || offset };
   }
 
+  function resolveRelativeUrl(uri, baseUrl) {
+    try { return new URL(String(uri || "").trim(), baseUrl).href; } catch (e) { return String(uri || "").trim(); }
+  }
+
+  function parseHlsMasterBestVariant(playlistText, baseUrl) {
+    const lines = String(playlistText || "").split(/\r?\n/);
+    let bestUrl = "";
+    let bestScore = -1;
+    let pendingScore = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      if (line.startsWith("#EXT-X-STREAM-INF:")) {
+        const bwM = /BANDWIDTH=(\d+)/i.exec(line);
+        const resM = /RESOLUTION=(\d+)x(\d+)/i.exec(line);
+        const bw = bwM ? parseInt(bwM[1], 10) : 0;
+        const height = resM ? parseInt(resM[2], 10) : 0;
+        pendingScore = bw > 0 ? bw : height * 1000;
+        continue;
+      }
+      if (line.startsWith("#")) continue;
+      if (pendingScore >= 0) {
+        const url = resolveRelativeUrl(line, baseUrl);
+        if (pendingScore > bestScore || !bestUrl) {
+          bestScore = pendingScore;
+          bestUrl = url;
+        }
+        pendingScore = -1;
+      }
+    }
+    return bestUrl;
+  }
+
+  function parseHlsMediaPlaylist(playlistText, baseUrl) {
+    const lines = String(playlistText || "").split(/\r?\n/);
+    let mapUri = "";
+    const segments = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      if (line.startsWith("#EXT-X-MAP:")) {
+        const m = /URI="([^"]+)"/i.exec(line);
+        if (m && m[1]) mapUri = resolveRelativeUrl(m[1], baseUrl);
+        continue;
+      }
+      if (line.startsWith("#")) continue;
+      segments.push(resolveRelativeUrl(line, baseUrl));
+    }
+    const unique = new Set(segments);
+    if (mapUri) unique.add(mapUri);
+    const singleFileUri = (unique.size === 1 && segments.length > 0) ? Array.from(unique)[0] : "";
+    return { mapUri, segments, singleFileUri };
+  }
+
+  function decodeUtf8(buf) {
+    if (typeof TextDecoder === "function") return new TextDecoder("utf-8").decode(buf);
+    const u8 = new Uint8Array(buf);
+    let out = "";
+    for (let i = 0; i < u8.length; i++) out += String.fromCharCode(u8[i]);
+    return out;
+  }
+
+  async function probeTelegramRangeUrl(url, fetchImpl, signal) {
+    try {
+      const resp = await fetchImpl(url, {
+        method: "GET",
+        credentials: "include",
+        headers: { Range: "bytes=0-0" },
+        signal,
+      });
+      if (!resp || resp.redirected || (resp.status !== 200 && resp.status !== 206)) return false;
+      const ct = String((resp.headers && resp.headers.get("content-type")) || "").toLowerCase();
+      if (ct.includes("text/html") || ct.includes("mpegurl")) return false;
+      return true;
+    } catch (e) {
+      if (e && e.name === "AbortError") throw e;
+      return false;
+    }
+  }
+
+  async function resolveTelegramDownloadSource(rawUrl, fetchImpl, signal) {
+    const baseMeta = parseTelegramStreamUrl(rawUrl);
+    if (!isTelegramHlsPlaylistUrl(rawUrl)) {
+      return { kind: "range", url: rawUrl, meta: baseMeta };
+    }
+    if (typeof fetchImpl !== "function") {
+      throw new Error("Missing fetch implementation for Telegram HLS.");
+    }
+    // 1. If the HLS URL carries full Web K document metadata, try the direct
+    // /k/stream/<json> virtual endpoint first (fast single-file Range stream).
+    const directStream = telegramHlsToStreamUrl(rawUrl);
+    if (directStream && await probeTelegramRangeUrl(directStream, fetchImpl, signal)) {
+      return {
+        kind: "range",
+        url: directStream,
+        meta: parseTelegramStreamUrl(directStream) || baseMeta,
+      };
+    }
+
+    // 2. Otherwise fetch the M3U8 playlist through the page's Service Worker.
+    let playlistUrl = rawUrl;
+    let resp = await fetchImpl(playlistUrl, { method: "GET", credentials: "include", signal });
+    if (!resp || resp.redirected || resp.status < 200 || resp.status >= 300) {
+      throw new Error("Telegram Web HLS playlist returned HTTP " + (resp ? resp.status : "error") + ".");
+    }
+    let text = decodeUtf8(await resp.arrayBuffer());
+    if (/#EXT-X-STREAM-INF/i.test(text)) {
+      const best = parseHlsMasterBestVariant(text, playlistUrl);
+      if (!best) throw new Error("Telegram Web HLS master playlist had no playable quality.");
+      const bestDirect = telegramHlsToStreamUrl(best);
+      if (bestDirect && await probeTelegramRangeUrl(bestDirect, fetchImpl, signal)) {
+        return {
+          kind: "range",
+          url: bestDirect,
+          meta: parseTelegramStreamUrl(bestDirect) || baseMeta,
+        };
+      }
+      playlistUrl = best;
+      resp = await fetchImpl(playlistUrl, { method: "GET", credentials: "include", signal });
+      if (!resp || resp.redirected || resp.status < 200 || resp.status >= 300) {
+        throw new Error("Telegram Web HLS quality playlist returned HTTP " + (resp ? resp.status : "error") + ".");
+      }
+      text = decodeUtf8(await resp.arrayBuffer());
+    }
+
+    const media = parseHlsMediaPlaylist(text, playlistUrl);
+    if (media.singleFileUri && isTelegramStreamUrl(media.singleFileUri)) {
+      if (await probeTelegramRangeUrl(media.singleFileUri, fetchImpl, signal)) {
+        return {
+          kind: "range",
+          url: media.singleFileUri,
+          meta: parseTelegramStreamUrl(media.singleFileUri) || baseMeta,
+        };
+      }
+      const fallbackStream = telegramHlsToStreamUrl(media.singleFileUri);
+      if (fallbackStream && await probeTelegramRangeUrl(fallbackStream, fetchImpl, signal)) {
+        return {
+          kind: "range",
+          url: fallbackStream,
+          meta: parseTelegramStreamUrl(fallbackStream) || baseMeta,
+        };
+      }
+    }
+    if (media.segments.length > 0) {
+      return {
+        kind: "segments",
+        mapUri: media.mapUri,
+        segments: media.segments,
+        meta: baseMeta,
+      };
+    }
+    throw new Error("Could not find video segments in Telegram Web HLS playlist.");
+  }
+
+  async function streamTelegramSegments(source, opts) {
+    const o = opts || {};
+    const fetchImpl = o.fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+    if (typeof fetchImpl !== "function") throw new Error("Missing fetch implementation");
+    const onChunk = o.onChunk;
+    if (typeof onChunk !== "function") throw new Error("Missing onChunk callback");
+    const signal = o.signal || null;
+    const maxRetries = Math.max(0, o.maxRetries == null ? 3 : o.maxRetries);
+    const retryDelayMs = Math.max(0, o.retryDelayMs == null ? 500 : o.retryDelayMs);
+
+    const checkAbort = () => {
+      if (signal && signal.aborted) {
+        const err = new Error("Download cancelled");
+        err.name = "AbortError";
+        throw err;
+      }
+    };
+
+    const uris = [];
+    if (source.mapUri) uris.push(source.mapUri);
+    for (const s of source.segments || []) uris.push(s);
+
+    let offset = 0;
+    const knownSize = Number(o.knownSize) > 0 ? Math.floor(Number(o.knownSize)) : 0;
+    const mimeType = (source.meta && source.meta.mimeType) || "video/mp4";
+
+    for (let i = 0; i < uris.length; i++) {
+      checkAbort();
+      let resp = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        checkAbort();
+        try {
+          resp = await fetchImpl(uris[i], { method: "GET", credentials: "include", signal });
+          if (resp && resp.status >= 200 && resp.status < 300 && !resp.redirected) {
+            lastErr = null;
+            break;
+          }
+          lastErr = new Error("Telegram HLS segment returned HTTP " + (resp ? resp.status : "error"));
+        } catch (err) {
+          if (err && err.name === "AbortError") throw err;
+          lastErr = err;
+        }
+        if (attempt < maxRetries) await sleep(retryDelayMs * (attempt + 1), signal);
+      }
+      if (lastErr || !resp) throw lastErr || new Error("Telegram HLS segment failed");
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      checkAbort();
+      if (bytes.byteLength > 0) {
+        await onChunk(bytes, offset, knownSize, mimeType);
+        offset += bytes.byteLength;
+      }
+    }
+    return { totalBytes: offset, totalSize: offset };
+  }
+
   const exported = {
     isTelegramWebHost,
+    isTelegramDirectStreamUrl,
+    isTelegramHlsPlaylistUrl,
+    isTelegramHlsUrl,
     isTelegramStreamUrl,
+    telegramHlsToStreamUrl,
     parseTelegramStreamUrl,
+    parseHlsMasterBestVariant,
+    parseHlsMediaPlaylist,
+    resolveTelegramDownloadSource,
+    streamTelegramSegments,
     sanitizeTelegramFileName,
     mimeToExt,
     formatBytesShort,

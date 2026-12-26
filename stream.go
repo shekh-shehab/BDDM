@@ -95,6 +95,12 @@ func isTelegramStreamURL(raw string) bool {
 	low := strings.ToLower(pathOnly)
 	return strings.HasPrefix(low, "/k/stream/") ||
 		strings.HasPrefix(low, "/stream/") ||
+		strings.HasPrefix(low, "/k/hls/") ||
+		strings.HasPrefix(low, "/hls/") ||
+		strings.HasPrefix(low, "/k/hls_quality_file/") ||
+		strings.HasPrefix(low, "/hls_quality_file/") ||
+		strings.HasPrefix(low, "/k/hls_stream/") ||
+		strings.HasPrefix(low, "/hls_stream/") ||
 		strings.HasPrefix(low, "/a/progressive/") ||
 		strings.HasPrefix(low, "/z/progressive/") ||
 		strings.HasPrefix(low, "/progressive/")
@@ -170,8 +176,15 @@ func parseTelegramStreamMeta(raw string) (name string, size int64, mimeType stri
 	low := strings.ToLower(pathOnly)
 	var rawName, docID string
 
-	if idx := strings.Index(low, "/stream/"); idx >= 0 {
-		payload := pathOnly[idx+len("/stream/"):]
+	webkPayload := ""
+	for _, marker := range []string{"/stream/", "/hls_quality_file/", "/hls_stream/", "/hls/"} {
+		if idx := strings.Index(low, marker); idx >= 0 {
+			webkPayload = pathOnly[idx+len(marker):]
+			break
+		}
+	}
+	if webkPayload != "" {
+		payload := webkPayload
 		candidates := []string{payload}
 		if dec, err := url.PathUnescape(payload); err == nil && dec != payload {
 			candidates = append(candidates, dec)

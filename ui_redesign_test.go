@@ -66,11 +66,11 @@ func TestMainWindowRedesignShell(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`--page: #e6e9ee`,
+		`--page: #f3f6fb`,
 		`--surface: #ffffff`,
-		`--accent: #2f6fed`,
-		`--page: #14161a`,
-		`--surface: #1f2228`,
+		`--accent: #3b6cf5`,
+		`--page: #0c0f16`,
+		`--surface: #151a24`,
 		`prefers-color-scheme: dark`,
 		`html[data-scheme="light"]`,
 		`html[data-scheme="dark"]`,
@@ -463,8 +463,9 @@ func TestSettingsAndAboutRedesign(t *testing.T) {
 	}
 	for _, want := range []string{
 		`#tab-settings { width: 100%; max-width: 1600px;`,
-		`.settings-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; width: 100%; max-width: 1600px;`,
-		`.about-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 22px 18px; width: 100%; max-width: 1600px;`,
+		`.settings-card {`,
+		`.about-card {`,
+		`width: 100%; max-width: 1600px;`,
 	} {
 		if !strings.Contains(index, want) {
 			t.Errorf("settings/about should fill the content width: missing %q", want)

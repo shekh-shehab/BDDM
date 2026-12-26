@@ -25,6 +25,9 @@ func TestIsTelegramStreamURL(t *testing.T) {
 		"https://web.telegram.org/z/progressive/msg-1-2",
 		"https://webk.telegram.org/stream/%7B%22size%22%3A100%7D",
 		"https://weba.telegram.org/progressive/doc123",
+		"https://web.telegram.org/k/hls/" + url.PathEscape(`{"dcId":5,"size":100,"mimeType":"video/mp4","fileName":"clip"}`),
+		"https://web.telegram.org/k/hls_quality_file/%7B%22docId%22%3A%221%22%7D",
+		"https://web.telegram.org/k/hls_stream/%7B%22size%22%3A100%7D",
 	}
 	for _, u := range yes {
 		if !isTelegramStreamURL(u) {

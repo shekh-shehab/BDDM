@@ -209,5 +209,14 @@ eq("previous page no longer carries the old hide", t.isOverlayDismissed(st, "v1"
 eq("empty id is not dismissed", t.isOverlayDismissed(st, "", "https://yt.example/watch?v=b"), false);
 eq("dismissPageKey drops the hash", t.dismissPageKey("https://yt.example/watch?v=a#foo"), "https://yt.example/watch?v=a");
 
+// Item 209: Telegram Web HLS video (blob: src, telegram entry in list)
+r = hit({
+  tabUrl: "https://web.telegram.org/k/",
+  videoSrc: "",
+  list: [{ url: "https://web.telegram.org/k/hls/%7B%22size%22%3A100%7D", kind: "telegram" }],
+});
+eq("telegram kind picked from list", r.kind, "telegram");
+eq("telegram kind url", r.url, "https://web.telegram.org/k/hls/%7B%22size%22%3A100%7D");
+
 if (failed) { console.error(failed + " failed"); process.exit(1); }
 console.log("ok");

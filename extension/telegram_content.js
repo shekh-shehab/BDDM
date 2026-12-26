@@ -1,7 +1,7 @@
-// BDDM item 204 (content script): runs on web.telegram.org to discover
-// Telegram Web virtual stream videos and stream Range chunks through
-// Telegram's own Service Worker, relaying them to the extension background
-// script (bypassing web.telegram.org's strict connect-src CSP).
+// BDDM item 204 & 209 (content script): runs on web.telegram.org to discover
+// Telegram Web virtual stream & HLS videos and stream them through Telegram's
+// own Service Worker (via the MAIN-world bridge), relaying chunks to the
+// extension background script (bypassing web.telegram.org's connect-src CSP).
 (() => {
   if (typeof isTelegramStreamUrl !== "function") return;
   if (typeof isTelegramWebHost !== "function" || !isTelegramWebHost(location.hostname)) return;
@@ -11,41 +11,42 @@
     try { return new URL(raw, location.href).href; } catch (e) { return String(raw); }
   }
 
-  function scanTelegramVideos() {
-    const seen = new Set();
-    const out = [];
-    for (const el of document.querySelectorAll("video")) {
-      const raw = el.currentSrc || el.src || (el.querySelector("source") && el.querySelector("source").src) || "";
-      const url = resolveUrl(raw);
-      if (!url || seen.has(url) || !isTelegramStreamUrl(url)) continue;
-      seen.add(url);
-      const meta = parseTelegramStreamUrl(url);
-      if (!meta) continue;
-      out.push({
-        url: meta.url,
-        kind: "telegram",
-        title: meta.fileName,
-        label: formatTelegramLabel(meta),
-        size: meta.size,
-        mimeType: meta.mimeType,
-      });
-    }
-    return out;
-  }
-
-
-  // MAIN-world bridge: the Range fetch must run in the page's own world so
-  // Telegram's Service Worker handles it (an isolated-world fetch in
+  // MAIN-world bridge: Range/HLS fetches must run in the page's own world so
+  // Telegram's Service Worker handles them (an isolated-world fetch in
   // Chrome/Edge bypasses the Service Worker and gets HTTP 302).
   const TG_MAIN_NS = "bddm-tg-main-v1";
   let tgMainReady = null; // Promise<boolean>
   const tgMainPending = new Map(); // id -> {resolve, reject}
+  const tgScanPending = new Map(); // id -> resolve
+  const seenMainUrls = []; // most recent first
   let tgMainSeq = 0;
+
+  function rememberMainUrl(raw) {
+    const url = resolveUrl(raw);
+    if (!url || !isTelegramStreamUrl(url)) return;
+    const idx = seenMainUrls.indexOf(url);
+    if (idx === 0) return;
+    if (idx > 0) seenMainUrls.splice(idx, 1);
+    seenMainUrls.unshift(url);
+    if (seenMainUrls.length > 64) seenMainUrls.length = 64;
+  }
 
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== location.origin) return;
     const m = event.data;
     if (!m || typeof m !== "object" || m.ns !== TG_MAIN_NS) return;
+    if (m.type === "media" && typeof m.url === "string") {
+      rememberMainUrl(m.url);
+      return;
+    }
+    if (m.type === "scanResult" && typeof m.id === "string") {
+      const res = tgScanPending.get(m.id);
+      if (res) {
+        tgScanPending.delete(m.id);
+        res(m);
+      }
+      return;
+    }
     if (m.type === "result" || m.type === "error") {
       const p = tgMainPending.get(m.id);
       if (!p) return;
@@ -91,6 +92,96 @@
       });
     }
     return tgMainReady;
+  }
+
+  async function scanMainWorld(timeoutMs) {
+    if (!(await ensureMainWorld())) return { urls: seenMainUrls.slice(), videoSrcs: [] };
+    return new Promise((resolve) => {
+      const id = "s" + (++tgMainSeq) + "-" + Date.now().toString(36);
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        tgScanPending.delete(id);
+        resolve(val);
+      };
+      tgScanPending.set(id, (m) => {
+        const urls = Array.isArray(m.urls) ? m.urls : [];
+        for (let i = urls.length - 1; i >= 0; i--) rememberMainUrl(urls[i]);
+        finish({ urls, videoSrcs: Array.isArray(m.videoSrcs) ? m.videoSrcs : [] });
+      });
+      try { window.postMessage({ ns: TG_MAIN_NS, type: "scan", id }, location.origin); } catch (e) {
+        finish({ urls: seenMainUrls.slice(), videoSrcs: [] });
+        return;
+      }
+      setTimeout(() => finish({ urls: seenMainUrls.slice(), videoSrcs: [] }), timeoutMs || 600);
+    });
+  }
+
+  function videoEntryFromUrl(rawUrl) {
+    const url = resolveUrl(rawUrl);
+    if (!url || !isTelegramStreamUrl(url)) return null;
+    const meta = parseTelegramStreamUrl(url);
+    if (!meta) return null;
+    return {
+      url: meta.url,
+      kind: "telegram",
+      title: meta.fileName,
+      label: formatTelegramLabel(meta),
+      size: meta.size,
+      mimeType: meta.mimeType,
+    };
+  }
+
+  async function scanTelegramVideos() {
+    const seen = new Set();
+    const out = [];
+    const pushUrl = (raw) => {
+      const entry = videoEntryFromUrl(raw);
+      if (!entry || seen.has(entry.url)) return;
+      seen.add(entry.url);
+      out.push(entry);
+    };
+    for (const el of document.querySelectorAll("video")) {
+      const raw = el.currentSrc || el.src || (el.querySelector("source") && el.querySelector("source").src) || "";
+      pushUrl(raw);
+    }
+    const main = await scanMainWorld(600);
+    for (const vs of main.videoSrcs || []) {
+      if (vs && vs.url) pushUrl(vs.url);
+    }
+    for (const u of main.urls || []) pushUrl(u);
+    for (const u of seenMainUrls) pushUrl(u);
+    return out;
+  }
+
+  async function resolveTelegramVideoForElement(videoEl) {
+    if (videoEl) {
+      const direct = resolveUrl(videoEl.currentSrc || videoEl.src || (videoEl.querySelector && videoEl.querySelector("source") && videoEl.querySelector("source").src) || "");
+      if (direct && isTelegramStreamUrl(direct)) return direct;
+    }
+    const main = await scanMainWorld(600);
+    if (videoEl && Array.isArray(main.videoSrcs) && main.videoSrcs.length) {
+      const nodes = Array.from(document.querySelectorAll("video"));
+      const idx = nodes.indexOf(videoEl);
+      if (idx >= 0) {
+        const hit = main.videoSrcs.find((x) => x && x.index === idx && x.url);
+        if (hit && isTelegramStreamUrl(hit.url)) return hit.url;
+      }
+    }
+    const candidates = [];
+    for (const u of (main.urls || []).concat(seenMainUrls)) {
+      const resolved = resolveUrl(u);
+      if (resolved && isTelegramStreamUrl(resolved) && candidates.indexOf(resolved) < 0) {
+        candidates.push(resolved);
+      }
+    }
+    if (!candidates.length) return "";
+    // Prefer the most recently seen URL; if multiple exist, prefer direct stream or HLS playlist with metadata.
+    const preferred = candidates.find((u) => typeof isTelegramDirectStreamUrl === "function" && isTelegramDirectStreamUrl(u))
+      || candidates.find((u) => typeof telegramHlsToStreamUrl === "function" && !!telegramHlsToStreamUrl(u))
+      || candidates[0];
+    return preferred || "";
   }
 
   function abortError() {
@@ -155,12 +246,23 @@
     throw new Error("BDDM could not reach the Telegram Web page. Reload the Telegram Web tab and try again.");
   }
 
-  function startTelegramStream(opts) {
+  async function startTelegramStream(opts) {
     const rawUrl = resolveUrl(opts && opts.url);
     if (!rawUrl || !isTelegramStreamUrl(rawUrl)) {
-      return Promise.resolve({ ok: false, error: "Not a Telegram Web video stream." });
+      return { ok: false, error: "Not a Telegram Web video stream." };
     }
-    const meta = parseTelegramStreamUrl(rawUrl);
+    const ctrl = new AbortController();
+    let source;
+    try {
+      source = typeof resolveTelegramDownloadSource === "function"
+        ? await resolveTelegramDownloadSource(rawUrl, telegramFetch, ctrl.signal)
+        : { kind: "range", url: rawUrl, meta: parseTelegramStreamUrl(rawUrl) };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+    const meta = (source && source.meta) || parseTelegramStreamUrl(rawUrl);
+    const streamUrl = (source && source.url) || rawUrl;
+
     return new Promise((resolve) => {
       let port = null;
       try {
@@ -170,7 +272,6 @@
         return;
       }
 
-      const ctrl = new AbortController();
       let settled = false;
       let started = false;
       let cancelled = false;
@@ -252,17 +353,31 @@
 
       async function runStream() {
         try {
-          const result = await streamTelegramChunks(rawUrl, {
-            fetchImpl: telegramFetch,
-            chunkSize: 1024 * 1024,
-            knownSize: meta ? meta.size : 0,
-            maxRetries: 3,
-            retryDelayMs: 600,
-            signal: ctrl.signal,
-            onChunk: async (bytes, offset, total) => {
-              await sendChunkAndWait(bytes, offset, total);
-            },
-          });
+          let result;
+          if (source && source.kind === "segments" && typeof streamTelegramSegments === "function") {
+            result = await streamTelegramSegments(source, {
+              fetchImpl: telegramFetch,
+              knownSize: meta ? meta.size : 0,
+              maxRetries: 3,
+              retryDelayMs: 600,
+              signal: ctrl.signal,
+              onChunk: async (bytes, offset, total) => {
+                await sendChunkAndWait(bytes, offset, total);
+              },
+            });
+          } else {
+            result = await streamTelegramChunks(streamUrl, {
+              fetchImpl: telegramFetch,
+              chunkSize: 1024 * 1024,
+              knownSize: meta ? meta.size : 0,
+              maxRetries: 3,
+              retryDelayMs: 600,
+              signal: ctrl.signal,
+              onChunk: async (bytes, offset, total) => {
+                await sendChunkAndWait(bytes, offset, total);
+              },
+            });
+          }
           if (!cancelled) {
             port.postMessage({ type: "finish", totalBytes: result.totalBytes });
           }
@@ -278,7 +393,7 @@
       // Ask background to start the BDDM download (and wait for confirm dialog if enabled).
       port.postMessage({
         type: "start",
-        url: rawUrl,
+        url: streamUrl,
         name: (meta && meta.fileName) || "telegram_video.mp4",
         size: (meta && meta.size) || 0,
         mimeType: (meta && meta.mimeType) || "video/mp4",
@@ -289,12 +404,16 @@
   }
 
   window.__bddmStartTelegramStream = startTelegramStream;
+  window.__bddmResolveTelegramVideo = resolveTelegramVideoForElement;
 
   api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || sender.id !== api.runtime.id) return false;
     if (msg.type === "tgScanVideos") {
-      sendResponse({ ok: true, list: scanTelegramVideos() });
-      return false;
+      scanTelegramVideos().then(
+        (list) => sendResponse({ ok: true, list }),
+        () => sendResponse({ ok: true, list: [] })
+      );
+      return true;
     }
     if (msg.type === "tgStartStream") {
       startTelegramStream(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: e && e.message ? e.message : String(e) }));

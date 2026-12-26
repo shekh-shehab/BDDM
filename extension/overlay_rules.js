@@ -133,7 +133,7 @@
       const hit = list.find((x) => x && x.url === src);
       if (hit) return { url: hit.url, kind: hit.kind || "", reason: "detected" };
     }
-    const stream = list.find((x) => x && (x.kind === "hls" || x.kind === "dash"))
+    const stream = list.find((x) => x && (x.kind === "hls" || x.kind === "dash" || x.kind === "telegram"))
       || list.find((x) => x && x.kind === "file");
     if (stream) return { url: stream.url, kind: stream.kind, reason: "detected" };
     if (src && isHttpUrl(src) && !isBlobOrMediaSrc(src)) {

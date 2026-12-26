@@ -263,7 +263,110 @@ async function run() {
     assert.strictEqual(sha256(Buffer.concat(received)), sha256(data));
   }
 
-  console.log("telegram_stream_test.js: all 8 test groups passed");
+
+  // 9. Item 209: Telegram Web K HLS URL detection, conversion & resolution
+  {
+    const hlsUrl = "https://web.telegram.org/k/hls/" + encodeURIComponent(rawJson);
+    const hlsQualUrl = "https://web.telegram.org/k/hls_quality_file/" + encodeURIComponent('{"docId":"9988"}');
+    const hlsStreamUrl = "https://web.telegram.org/k/hls_stream/" + encodeURIComponent(rawJson);
+
+    assert.strictEqual(tg.isTelegramStreamUrl(hlsUrl), true);
+    assert.strictEqual(tg.isTelegramHlsUrl(hlsUrl), true);
+    assert.strictEqual(tg.isTelegramHlsPlaylistUrl(hlsUrl), true);
+    assert.strictEqual(tg.isTelegramHlsUrl(hlsQualUrl), true);
+    assert.strictEqual(tg.isTelegramHlsPlaylistUrl(hlsQualUrl), true);
+    assert.strictEqual(tg.isTelegramHlsUrl(hlsStreamUrl), true);
+    assert.strictEqual(tg.isTelegramHlsPlaylistUrl(hlsStreamUrl), false);
+    assert.strictEqual(tg.isTelegramDirectStreamUrl(encUrl), true);
+    assert.strictEqual(tg.isTelegramDirectStreamUrl(hlsUrl), false);
+
+    const hlsMeta = tg.parseTelegramStreamUrl(hlsUrl);
+    assert.strictEqual(hlsMeta.fileName, "class 5.mp4");
+    assert.strictEqual(hlsMeta.size, 151900402);
+    assert.strictEqual(hlsMeta.isHls, true);
+
+    const converted = tg.telegramHlsToStreamUrl(hlsUrl);
+    assert.strictEqual(converted, encUrl);
+    assert.strictEqual(tg.telegramHlsToStreamUrl(hlsQualUrl), "");
+
+    // Master playlist picks highest bandwidth variant
+    const master = [
+      "#EXTM3U",
+      "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360",
+      "/k/hls_quality_file/low",
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1920x1080",
+      "/k/hls_quality_file/high",
+    ].join("\n");
+    assert.strictEqual(
+      tg.parseHlsMasterBestVariant(master, "https://web.telegram.org/k/hls/master"),
+      "https://web.telegram.org/k/hls_quality_file/high"
+    );
+
+    // Media playlist with single fMP4 file + byte ranges
+    const mediaSingle = [
+      "#EXTM3U",
+      '#EXT-X-MAP:URI="/k/hls_stream/doc1"',
+      "#EXTINF:4.0,",
+      "#EXT-X-BYTERANGE:1000@0",
+      "/k/hls_stream/doc1",
+      "#EXTINF:4.0,",
+      "#EXT-X-BYTERANGE:1000@1000",
+      "/k/hls_stream/doc1",
+      "#EXT-X-ENDLIST",
+    ].join("\n");
+    const parsedSingle = tg.parseHlsMediaPlaylist(mediaSingle, "https://web.telegram.org/k/hls_quality_file/high");
+    assert.strictEqual(parsedSingle.singleFileUri, "https://web.telegram.org/k/hls_stream/doc1");
+
+    // resolveTelegramDownloadSource: prefers direct /k/stream/ when probe succeeds
+    const resolvedDirect = await tg.resolveTelegramDownloadSource(hlsUrl, async (u, init) => {
+      if (u === encUrl && init && init.headers && init.headers.Range === "bytes=0-0") {
+        return { status: 206, redirected: false, headers: mockHeaders({ "Content-Type": "video/mp4", "Content-Range": "bytes 0-0/100" }), arrayBuffer: async () => new ArrayBuffer(1) };
+      }
+      return { status: 404, redirected: false, headers: mockHeaders({}), arrayBuffer: async () => new ArrayBuffer(0) };
+    });
+    assert.strictEqual(resolvedDirect.kind, "range");
+    assert.strictEqual(resolvedDirect.url, encUrl);
+
+    // resolveTelegramDownloadSource: falls back to master -> variant -> singleFileUri
+    const resolvedPlaylist = await tg.resolveTelegramDownloadSource(hlsQualUrl, async (u) => {
+      if (u === hlsQualUrl) {
+        return { status: 200, redirected: false, headers: mockHeaders({ "Content-Type": "application/vnd.apple.mpegurl" }), arrayBuffer: async () => Buffer.from(master) };
+      }
+      if (u === "https://web.telegram.org/k/hls_quality_file/high") {
+        return { status: 200, redirected: false, headers: mockHeaders({ "Content-Type": "application/vnd.apple.mpegurl" }), arrayBuffer: async () => Buffer.from(mediaSingle) };
+      }
+      if (u === "https://web.telegram.org/k/hls_stream/doc1") {
+        return { status: 206, redirected: false, headers: mockHeaders({ "Content-Type": "video/mp4" }), arrayBuffer: async () => new ArrayBuffer(1) };
+      }
+      return { status: 404, redirected: false, headers: mockHeaders({}), arrayBuffer: async () => new ArrayBuffer(0) };
+    });
+    assert.strictEqual(resolvedPlaylist.kind, "range");
+    assert.strictEqual(resolvedPlaylist.url, "https://web.telegram.org/k/hls_stream/doc1");
+
+    // streamTelegramSegments: streams init map + segments in order
+    const segChunks = [];
+    const segRes = await tg.streamTelegramSegments({
+      mapUri: "https://web.telegram.org/k/hls_stream/init",
+      segments: ["https://web.telegram.org/k/hls_stream/s1", "https://web.telegram.org/k/hls_stream/s2"],
+      meta: { mimeType: "video/mp4" },
+    }, {
+      retryDelayMs: 1,
+      fetchImpl: async (u) => {
+        const map = {
+          "https://web.telegram.org/k/hls_stream/init": Buffer.from("INIT"),
+          "https://web.telegram.org/k/hls_stream/s1": Buffer.from("-SEG1"),
+          "https://web.telegram.org/k/hls_stream/s2": Buffer.from("-SEG2"),
+        };
+        const b = map[u];
+        return { status: 200, redirected: false, headers: mockHeaders({ "Content-Type": "video/mp4" }), arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
+      },
+      onChunk: async (bytes) => { segChunks.push(Buffer.from(bytes)); },
+    });
+    assert.strictEqual(Buffer.concat(segChunks).toString("utf8"), "INIT-SEG1-SEG2");
+    assert.strictEqual(segRes.totalBytes, 14);
+  }
+
+  console.log("telegram_stream_test.js: all 9 test groups passed");
 }
 
 run().catch((err) => {

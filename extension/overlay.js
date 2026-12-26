@@ -160,6 +160,7 @@
         "button.download { gap: 5px; height: 28px; padding: 0 9px; border-radius: 6px; }",
         "button.hide { width: 22px; height: 22px; padding: 0; border-radius: 50%; flex: none; }",
         "button.download:hover, button.hide:hover { background: #1d4ed8; }",
+        "button.download.err { background: rgba(220, 38, 38, .94); }",
         "button:focus { outline: 2px solid #fff; outline-offset: 1px; }",
         "button.download svg { width: 14px; height: 14px; flex: none; }",
         "button.hide svg { width: 10px; height: 10px; flex: none; }",
@@ -268,14 +269,37 @@
       } catch (e) { /* extension was reloaded */ }
       return;
     }
-    // Item 204: Telegram Web virtual Service Worker stream URLs must be
-    // fetched inside the tab and streamed to BDDM in chunks.
-    if (typeof isTelegramStreamUrl === "function" && isTelegramStreamUrl(active.src) && typeof window.__bddmStartTelegramStream === "function") {
-      try {
-        const res = await window.__bddmStartTelegramStream({ url: active.src, title: pageTitle(active.el), pageUrl: location.href });
-        if (res && res.ok === false && res.error) btn.title = res.error;
-      } catch (e) { /* extension was reloaded */ }
-      return;
+    function showFeedback(text, isErr) {
+      if (!btn) return;
+      btn.title = text || "Download with BDDM";
+      const span = btn.querySelector("span");
+      if (span) span.textContent = isErr ? (text.length > 36 ? "Download failed" : text) : "Download with BDDM";
+      btn.classList.toggle("err", !!isErr);
+      if (isErr) {
+        setTimeout(() => {
+          if (!btn) return;
+          btn.classList.remove("err");
+          btn.title = "Download with BDDM";
+          const s = btn.querySelector("span");
+          if (s) s.textContent = "Download with BDDM";
+        }, 3000);
+      }
+    }
+    // Item 204 & 209: Telegram Web virtual Service Worker stream & HLS URLs
+    // must be fetched inside the tab and streamed to BDDM in chunks.
+    const onTelegramWeb = typeof isTelegramWebHost === "function" && isTelegramWebHost(location.hostname);
+    if (onTelegramWeb && typeof window.__bddmStartTelegramStream === "function") {
+      let tgUrl = (typeof isTelegramStreamUrl === "function" && isTelegramStreamUrl(active.src)) ? active.src : "";
+      if (!tgUrl && typeof window.__bddmResolveTelegramVideo === "function") {
+        try { tgUrl = await window.__bddmResolveTelegramVideo(active.el); } catch (e) { tgUrl = ""; }
+      }
+      if (tgUrl) {
+        try {
+          const res = await window.__bddmStartTelegramStream({ url: tgUrl, title: pageTitle(active.el), pageUrl: location.href });
+          if (res && res.ok === false && res.error) showFeedback(res.error, true);
+        } catch (e) { showFeedback("Reload Telegram Web and try again.", true); }
+        return;
+      }
     }
     const msg = {
       type: "overlayDownload",
@@ -290,7 +314,7 @@
     try {
       const res = await api.runtime.sendMessage(msg);
       if (res && res.ok === false && res.error) {
-        btn.title = res.error;
+        showFeedback(res.error, true);
       }
     } catch (e) { /* extension was reloaded */ }
   }
