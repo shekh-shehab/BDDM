@@ -412,3 +412,6 @@ input[type=range] { accent-color: var(--accent); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+/* Item 216: ensure [hidden] always hides flex/grid elements cleanly */
+[hidden]:not(.autoclose) { display: none !important; }

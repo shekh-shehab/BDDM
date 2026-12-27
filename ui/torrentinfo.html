@@ -45,6 +45,17 @@
   .opt input { margin: 0; accent-color: var(--accent); }
   .mini { display: inline-block; width: 52px; height: 5px; border-radius: 3px; background: var(--panel2); vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .mini > i { display: block; height: 100%; background: var(--accent); }
+  .del-file { width: 26px; height: 26px; padding: 0; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background .14s ease, border-color .14s ease, color .14s ease; }
+  .del-file svg { width: 14px; height: 14px; display: block; pointer-events: none; }
+  .del-file:hover:not(:disabled) { background: var(--bg-danger); border-color: var(--badge-err-bd); color: var(--danger-hover); }
+  .del-file:disabled { opacity: .28; cursor: default; }
+  .del-confirm { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin: 8px 0 4px; border-radius: 10px; background: var(--bg-danger); border: 1px solid var(--badge-err-bd); font-size: 12.5px; color: var(--text); }
+  .del-confirm[hidden] { display: none; }
+  .del-confirm .dc-text { flex: 1; min-width: 0; line-height: 1.35; }
+  .del-confirm .dc-btns { display: flex; gap: 6px; flex: none; }
+  .del-confirm button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+  .del-confirm button.danger:hover:not(:disabled) { filter: brightness(1.06); }
+  .okmsg { color: var(--text-success); font-size: 12.5px; min-height: 17px; }
   dl.kv { display: grid; grid-template-columns: 112px 1fr 112px 1fr; gap: 5px 10px; margin: 2px 0 12px; font-size: 12.5px; }
   dl.kv dt { color: var(--muted); }
   dl.kv dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -99,10 +110,17 @@
   </section>
   <section class="panel" id="tab-files" hidden>
     <table>
-      <colgroup><col style="width:30px"><col><col style="width:84px"><col style="width:112px"></colgroup>
-      <thead><tr><th></th><th>File</th><th class="num">Size</th><th>Done</th></tr></thead>
+      <colgroup><col style="width:30px"><col><col style="width:78px"><col style="width:104px"><col style="width:38px"></colgroup>
+      <thead><tr><th></th><th>File</th><th class="num">Size</th><th>Done</th><th></th></tr></thead>
       <tbody id="files"></tbody>
     </table>
+    <div class="del-confirm" id="delConfirm" hidden>
+      <div class="dc-text" id="delConfirmText"></div>
+      <div class="dc-btns">
+        <button type="button" class="act" id="delConfirmCancel">Cancel</button>
+        <button type="button" class="act danger" id="delConfirmOk">Delete file</button>
+      </div>
+    </div>
     <div class="note" id="filesNote"></div>
     <label class="opt"><input type="checkbox" id="seq"> Download in order <span class="dim">(watch a video while it downloads)</span></label>
     <div class="err" id="filesErr"></div>
@@ -156,10 +174,49 @@ function fmtBytes(n) {
   return (i === 0 ? x : x.toFixed(x >= 10 ? 1 : 2)) + " " + u[i];
 }
 let fileList = [];
+let pendingDeleteFile = null;
+const trashSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+function hideDeleteConfirm() {
+  pendingDeleteFile = null;
+  $("delConfirm").hidden = true;
+}
+function askDeleteFile(f) {
+  $("filesErr").className = "err";
+  $("filesErr").textContent = "";
+  pendingDeleteFile = f;
+  $("delConfirmText").textContent = 'Delete "' + f.path + '" from disk? Other files in this torrent will keep seeding.';
+  $("delConfirmOk").disabled = false;
+  $("delConfirmCancel").disabled = false;
+  $("delConfirm").hidden = false;
+}
+async function confirmDeleteFile() {
+  if (!pendingDeleteFile) return;
+  const f = pendingDeleteFile;
+  $("delConfirmOk").disabled = true;
+  $("delConfirmCancel").disabled = true;
+  $("filesErr").className = "err";
+  $("filesErr").textContent = "";
+  try {
+    await post("/api/torrent/" + enc + "/files/delete", { index: f.index });
+    hideDeleteConfirm();
+    $("filesErr").className = "okmsg";
+    $("filesErr").textContent = 'Deleted "' + f.path + '" from disk. Remaining files will keep seeding.';
+    await loadFiles();
+    await loadHead();
+  } catch (e) {
+    hideDeleteConfirm();
+    $("filesErr").className = "err";
+    $("filesErr").textContent = e.message;
+  }
+}
+$("delConfirmCancel").onclick = hideDeleteConfirm;
+$("delConfirmOk").onclick = confirmDeleteFile;
 function renderFiles(list) {
   fileList = list;
   const body = $("files");
   body.innerHTML = "";
+  const selectedCount = list.filter((f) => f.selected).length;
+  const multi = list.length > 1;
   let n = 0, size = 0;
   list.forEach((f) => {
     const tr = el("tr", f.selected ? "" : "off");
@@ -169,21 +226,45 @@ function renderFiles(list) {
     const c0 = el("td"); c0.append(ck);
     const pct = f.size > 0 && f.done >= 0 ? Math.min(100, (f.done * 100) / f.size) : -1;
     const c3 = el("td", "dim");
-    if (pct >= 0) {
+    if (!f.selected && f.onDisk === false) {
+      c3.textContent = "Deleted";
+    } else if (pct >= 0) {
       const bar = el("span", "mini"); const fill = el("i"); fill.style.width = pct.toFixed(1) + "%"; bar.append(fill);
       c3.append(bar, document.createTextNode(pct.toFixed(pct >= 100 || pct === 0 ? 0 : 1) + "%"));
     } else c3.textContent = f.selected ? "-" : "Skipped";
-    tr.append(c0, cell(f.path, "", f.path), cell(fmtBytes(f.size), "num"), c3);
+    const c4 = el("td", "num");
+    const delBtn = el("button", "del-file");
+    delBtn.type = "button";
+    delBtn.innerHTML = trashSvg;
+    const lastSelected = f.selected && selectedCount <= 1;
+    const alreadyGone = !f.selected && f.onDisk === false;
+    const canDelete = multi && !lastSelected && !alreadyGone;
+    delBtn.disabled = !canDelete;
+    if (!multi) {
+      delBtn.title = "Single-file torrent: use Delete on the main list";
+    } else if (lastSelected) {
+      delBtn.title = "Keep at least one file selected, or use Delete on the main list";
+    } else if (alreadyGone) {
+      delBtn.title = "File already removed from disk";
+    } else {
+      delBtn.title = "Delete file from disk (keep others seeding)";
+      delBtn.onclick = () => askDeleteFile(f);
+    }
+    delBtn.setAttribute("aria-label", delBtn.title);
+    c4.append(delBtn);
+    tr.append(c0, cell(f.path, "", f.path), cell(fmtBytes(f.size), "num"), c3, c4);
     body.append(tr);
     if (f.selected) { n++; size += f.size; }
   });
-  $("filesNote").textContent = list.length ? n + " of " + list.length + (list.length === 1 ? " file" : " files") + " selected, " + fmtBytes(size) + ". Untick a file to stop downloading it." : "No files listed yet.";
+  $("filesNote").textContent = list.length ? n + " of " + list.length + (list.length === 1 ? " file" : " files") + " selected, " + fmtBytes(size) + ". Untick to skip, or click the trash icon to delete a file from disk while others keep seeding." : "No files listed yet.";
 }
 async function loadFiles() {
   const v = await getJSON("/api/torrent/" + enc + "/files");
   renderFiles(v.files || []);
 }
 async function toggleFile(index) {
+  hideDeleteConfirm();
+  $("filesErr").className = "err";
   $("filesErr").textContent = "";
   const skip = fileList.filter((f) => (f.index === index ? f.selected : !f.selected)).map((f) => f.index);
   try {

@@ -1,4 +1,4 @@
-BDDM 1.7.1 - installing on a Windows computer
+BDDM 1.7.2 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,7 +92,17 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.7.1
+3. What is new in 1.7.2
+--------------------
+- Delete a single file inside a multi-file torrent while keeping the other
+  files seeding (Torrent details > Files > trash button on each file, with
+  confirmation and automatic handle release on Windows).
+- Cleaner download row actions: all row action buttons are now arranged in a
+  single horizontal row of crisp icon buttons with hover tooltips.
+- Fixed an empty checkbox appearing in the Clear finished and Quit BDDM
+  confirmation dialogs.
+
+What is new in 1.7.1
 -----------------------
 The "Download complete" window now closes by itself 10 seconds after it
 opens. A small "Closes in 10s" countdown under the buttons shows the time

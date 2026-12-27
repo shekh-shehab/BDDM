@@ -156,3 +156,138 @@ func TestTorrentFileSelection(t *testing.T) {
 		t.Fatalf("file choice lost after restart: %+v %v", list, err)
 	}
 }
+
+func TestDeleteTorrentFileWhileSeeding(t *testing.T) {
+	names := []string{"ep01.bin", "ep02.bin", "ep03.bin"}
+	files := map[string][]byte{
+		"ep01.bin": bytes.Repeat([]byte("EP01-DATA-"), 10000), // ~100 KB
+		"ep02.bin": bytes.Repeat([]byte("EP02-DATA-"), 20000), // ~200 KB
+		"ep03.bin": bytes.Repeat([]byte("EP03-DATA-"), 10000), // ~100 KB
+	}
+	tmp := t.TempDir()
+	meta, mi, srcDir := writeTestTorrentDir(t, tmp, "series", names, files)
+	seeder := startTestSeeder(t, mi, srcDir)
+
+	m, dl := torrentTestManager(t)
+	job, err := m.AddTorrentFile(meta, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StartTorrentWith(job.ID, dl, torrentStartOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := m.addTorrentClientPeer(job.ID, seeder); err != nil {
+		t.Fatal(err)
+	}
+	waitTorrentStatus(t, m, job.ID, StatusSeeding, 20*time.Second)
+
+	// Confirm all 3 files exist on disk before deletion.
+	for _, n := range names {
+		if _, err := os.Stat(filepath.Join(dl, "series", n)); err != nil {
+			t.Fatalf("expected %s on disk before delete: %v", n, err)
+		}
+	}
+
+	// Delete ep02.bin (index 1) while seeding.
+	view, err := m.DeleteTorrentFile(job.ID, 1)
+	if err != nil {
+		t.Fatalf("DeleteTorrentFile(1): %v", err)
+	}
+	wantRemaining := int64(len(files["ep01.bin"]) + len(files["ep03.bin"]))
+	if view.Size != wantRemaining {
+		t.Fatalf("size after deleting ep02: got %d, want %d", view.Size, wantRemaining)
+	}
+	if view.Status != StatusSeeding {
+		t.Fatalf("status after deleting ep02: got %s, want Seeding", view.Status)
+	}
+
+	// Give the restarted torrent a couple of ticks to ensure it stays seeding
+	// and does NOT re-create ep02.bin on disk.
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(dl, "series", "ep02.bin")); !os.IsNotExist(err) {
+		t.Fatalf("ep02.bin should be deleted from disk and stay deleted, stat err=%v", err)
+	}
+	for _, n := range []string{"ep01.bin", "ep03.bin"} {
+		got, err := os.ReadFile(filepath.Join(dl, "series", n))
+		if err != nil || !bytes.Equal(got, files[n]) {
+			t.Fatalf("remaining file %s should stay intact on disk: %v", n, err)
+		}
+	}
+
+	list, err := m.TorrentFiles(job.ID)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("TorrentFiles: %+v %v", list, err)
+	}
+	if list[1].Selected || list[1].OnDisk {
+		t.Fatalf("ep02.bin should be unselected and not onDisk: %+v", list[1])
+	}
+	if !list[0].Selected || !list[0].OnDisk || !list[2].Selected || !list[2].OnDisk {
+		t.Fatalf("ep01 and ep03 should remain selected and onDisk: %+v", list)
+	}
+
+	// Delete ep03.bin (index 2) — ep01.bin still remains selected, so this succeeds.
+	if _, err := m.DeleteTorrentFile(job.ID, 2); err != nil {
+		t.Fatalf("DeleteTorrentFile(2): %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dl, "series", "ep03.bin")); !os.IsNotExist(err) {
+		t.Fatalf("ep03.bin should be deleted from disk, stat err=%v", err)
+	}
+
+	// Deleting the last remaining selected file (ep01.bin, index 0) must be refused.
+	if _, err := m.DeleteTorrentFile(job.ID, 0); err == nil {
+		t.Fatal("deleting the last remaining selected file should be refused")
+	}
+	if _, err := os.Stat(filepath.Join(dl, "series", "ep01.bin")); err != nil {
+		t.Fatalf("ep01.bin must still exist on disk after refused delete: %v", err)
+	}
+
+	// Invalid index must be refused.
+	if _, err := m.DeleteTorrentFile(job.ID, 99); err == nil {
+		t.Fatal("out-of-range index should be refused")
+	}
+}
+
+func TestDeleteTorrentFileSingleFileRefused(t *testing.T) {
+	tmp := t.TempDir()
+	srcDir := filepath.Join(tmp, "src")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	singlePath := filepath.Join(srcDir, "movie.bin")
+	if err := os.WriteFile(singlePath, bytes.Repeat([]byte("MOVIE"), 20000), 0644); err != nil {
+		t.Fatal(err)
+	}
+	info := metainfo.Info{PieceLength: 32 * 1024}
+	if err := info.BuildFromFilePath(singlePath); err != nil {
+		t.Fatal(err)
+	}
+	mi := &metainfo.MetaInfo{}
+	mi.SetDefaults()
+	var err error
+	if mi.InfoBytes, err = bencode.Marshal(&info); err != nil {
+		t.Fatal(err)
+	}
+	metaPath := filepath.Join(tmp, "movie.torrent")
+	f, err := os.Create(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mi.Write(f); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	m, dl := torrentTestManager(t)
+	job, err := m.AddTorrentFile(metaPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StartTorrentWith(job.ID, dl, torrentStartOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DeleteTorrentFile(job.ID, 0); err == nil {
+		t.Fatal("deleting the only file of a single-file torrent should be refused")
+	}
+}

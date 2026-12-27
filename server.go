@@ -96,6 +96,7 @@ func newServer(m *Manager, port string, quit func(), upd *Updater) http.Handler 
 	mux.HandleFunc("GET /api/torrent/{id}/details", s.handleTorrentDetails)
 	mux.HandleFunc("GET /api/torrent/{id}/files", s.handleTorrentFiles)
 	mux.HandleFunc("POST /api/torrent/{id}/files", s.handleTorrentSetFiles)
+	mux.HandleFunc("POST /api/torrent/{id}/files/delete", s.handleTorrentDeleteFile)
 	mux.HandleFunc("POST /api/torrent/{id}/sequential", s.handleTorrentSequential)
 
 	// Endpoints for the Chrome extension.

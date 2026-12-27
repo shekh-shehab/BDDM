@@ -956,3 +956,50 @@ func execChromeDump(chrome, url string, w, h int) *exec.Cmd {
 	cmd.Env = append(os.Environ(), "DBUS_SESSION_BUS_ADDRESS=")
 	return cmd
 }
+
+func TestSingleRowIconActionButtons(t *testing.T) {
+	index := readUI(t, "index.html")
+	for _, want := range []string{
+		"flex-wrap: nowrap;",
+		"button.icon-btn",
+		"button.icon-btn[data-tip]::after",
+		"makeIconBtn(",
+		"setIconBtn(",
+		"ROW_ICONS",
+	} {
+		if !strings.Contains(index, want) {
+			t.Errorf("ui/index.html missing %q for item 215 single-row icon buttons", want)
+		}
+	}
+	if strings.Contains(index, "max-width: 224px") {
+		t.Error("ui/index.html should no longer wrap .item .actions at max-width: 224px")
+	}
+}
+
+func TestConfirmDialogHiddenCheckboxCSS(t *testing.T) {
+	theme := readUI(t, "theme.css")
+	index := readUI(t, "index.html")
+	if !strings.Contains(theme, "[hidden]:not(.autoclose) { display: none !important; }") {
+		t.Error("ui/theme.css should ensure [hidden] hides flex elements like #cCheckWrap (item 216)")
+	}
+	if !strings.Contains(index, ".check[hidden] { display: none; }") {
+		t.Error("ui/index.html should explicitly hide .check[hidden] (item 216)")
+	}
+	if !strings.Contains(index, `$("cCheckWrap").hidden = !checkText;`) {
+		t.Error("confirmBox should toggle #cCheckWrap hidden when checkText is omitted")
+	}
+}
+
+func TestTorrentDetailsDeleteFileUI(t *testing.T) {
+	ti := readUI(t, "torrentinfo.html")
+	for _, want := range []string{
+		"/files/delete",
+		"delConfirm",
+		"Delete file from disk (keep others seeding)",
+		"del-file",
+	} {
+		if !strings.Contains(ti, want) {
+			t.Errorf("ui/torrentinfo.html missing %q for item 214", want)
+		}
+	}
+}

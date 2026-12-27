@@ -198,6 +198,22 @@ func (s *server) handleTorrentSetFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "job": job})
 }
 
+func (s *server) handleTorrentDeleteFile(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Index *int `json:"index"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body); err != nil || body.Index == nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "Bad request"})
+		return
+	}
+	job, err := s.m.DeleteTorrentFile(r.PathValue("id"), *body.Index)
+	if err != nil {
+		reply(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "job": job})
+}
+
 func (s *server) handleTorrentSequential(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		On bool `json:"on"`

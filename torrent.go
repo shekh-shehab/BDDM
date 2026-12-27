@@ -60,6 +60,10 @@ type TorrentInfo struct {
 	// Skip: indexes of the files that are not downloaded (item 21). Empty
 	// means every file.
 	Skip []int `json:"skip,omitempty"`
+	// Deleted: indexes of files deleted from disk while keeping other files
+	// seeding (item 214). Their boundary pieces are kept at PiecePriorityNone
+	// so the deleted file is never re-created on disk.
+	Deleted []int `json:"deleted,omitempty"`
 	// Sequential: download pieces in order (item 22).
 	Sequential bool `json:"sequential,omitempty"`
 }
@@ -71,6 +75,7 @@ type TorrentFileView struct {
 	Size     int64  `json:"size"`
 	Selected bool   `json:"selected"`
 	Done     int64  `json:"done"` // bytes complete, -1 when not known
+	OnDisk   bool   `json:"onDisk"`
 }
 
 // TorrentPendingView is what the add-torrent window receives.
@@ -315,17 +320,24 @@ func (m *Manager) closeAllPieceCompletionsLocked() {
 // under the BDDM data folder, so several torrents can share one download folder
 // without locking a database there, and so .torrent.bolt.db is not created in
 // the user's folder.
-func (m *Manager) torrentFileStorage(dir, hash string) (storage.ClientImpl, error) {
+func (m *Manager) torrentFileStorage(dir, hash string, usePartFiles bool) (storage.ClientImpl, error) {
 	m.migrateOldPieceCompletionLocked(dir, hash)
 	pc, err := m.pieceCompletionLocked(hash)
 	if err != nil {
 		return nil, err
 	}
-	return storage.NewFileOpts(storage.NewFileClientOpts{
+	opts := storage.NewFileClientOpts{
 		ClientBaseDir:   dir,
 		PieceCompletion: pc,
 		Logger:          slog.New(slog.DiscardHandler),
-	}), nil
+	}
+	if !usePartFiles {
+		// When a file has been deleted from a multi-file torrent (item 214),
+		// disable .part renaming so adjacent completed files keep their real
+		// filenames even though their shared boundary piece is incomplete.
+		opts.UsePartFiles = g.Some(false)
+	}
+	return storage.NewFileOpts(opts), nil
 }
 
 // torrentScratchStorage is used only while looking up magnet metadata. Nothing
@@ -923,7 +935,7 @@ func (m *Manager) startTorrentLocked(j *Job) error {
 	if j.Torrent != nil {
 		hash = j.Torrent.InfoHash
 	}
-	store, err := m.torrentFileStorage(j.Dir, hash)
+	store, err := m.torrentFileStorage(j.Dir, hash, len(jobDeleted(j)) == 0)
 	if err != nil {
 		return err
 	}
@@ -964,14 +976,15 @@ func (m *Manager) startTorrentLocked(j *Job) error {
 	}
 	applyTorrentMeta(j, info, m.settings)
 	j.tReady = true
-	applyTorrentWant(t, jobSkip(j))
+	applyTorrentWant(t, jobSkip(j), jobDeleted(j))
 	j.seq = nil                    // a new torrent handle: pieces start at their file priority
 	j.tUpBase = j.Torrent.Uploaded // item 20: keep counting from the saved total
 	j.th = t
 	j.Interrupted = false
 	j.Error = ""
 	j.stopReason = ""
-	if done := torrentWantedDone(t, jobSkip(j)); j.Size > 0 && done >= j.Size {
+	done := torrentWantedDone(t, jobSkip(j))
+	if j.Size > 0 && (done >= j.Size || torrentWantedComplete(t, jobSkip(j), jobDeleted(j))) {
 		j.Status = StatusSeeding
 		j.done.Store(j.Size)
 		if j.Finished.IsZero() {
@@ -1210,8 +1223,10 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 			}
 			m.mu.Lock()
 			skip := jobSkip(j)
+			deleted := jobDeleted(j)
 			m.mu.Unlock()
 			done := torrentWantedDone(th, skip)
+			complete := torrentWantedComplete(th, skip, deleted)
 			st := th.Stats()
 			uploaded := st.BytesWrittenData.Int64()
 			peers := st.ActivePeers
@@ -1236,9 +1251,14 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 				m.mu.Unlock()
 				return
 			}
-			j.done.Store(done)
 			if length := wantedLength(th.Info(), jobSkip(j)); length > 0 {
 				j.Size = length
+			}
+			isDone := j.Size > 0 && (done >= j.Size || complete)
+			if isDone {
+				j.done.Store(j.Size)
+			} else {
+				j.done.Store(done)
 			}
 			if j.Torrent != nil {
 				// The library counts this run only; add what was
@@ -1251,7 +1271,7 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 			j.peers = peers
 			j.liveMu.Unlock()
 			becameSeed := false
-			if j.Size > 0 && done >= j.Size && j.Status == StatusDownloading {
+			if isDone && j.Status == StatusDownloading {
 				j.Status = StatusSeeding
 				m.scheduleTorrentsLocked() // seeding frees a place in the queue (item 17)
 				if j.Finished.IsZero() {
@@ -1259,7 +1279,7 @@ func (m *Manager) runTorrent(j *Job, ctx context.Context) {
 					becameSeed = true
 				}
 			}
-			if j.Status == StatusSeeding && j.Size > 0 && done < j.Size {
+			if j.Status == StatusSeeding && j.Size > 0 && !isDone {
 				// Files went missing after a restart: continue downloading.
 				j.Status = StatusDownloading
 				j.Finished = time.Time{}
