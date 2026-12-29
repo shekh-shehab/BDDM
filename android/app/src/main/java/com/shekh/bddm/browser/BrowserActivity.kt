@@ -495,8 +495,11 @@ fun BrowserRoot(act: BrowserActivity) {
         tab.url = url
         tab.userNavigated = true
         store.touch(tab)
-        act.trustedLoad = true
-        act.webView?.loadUrl(url)
+        BrowserNetworkFallback.clearAttempted(tab.id)
+        BrowserNetworkFallback.prepareForNavigation(tab.id, url) {
+            act.trustedLoad = true
+            act.webView?.loadUrl(url)
+        }
     }
 
     fun showTab(id: String) {
@@ -641,6 +644,9 @@ fun BrowserRoot(act: BrowserActivity) {
     fun refreshCanGoBack() { canGoBack = act.webView?.canGoBack() == true }
     act.ui.onHistoryChanged = { refreshCanGoBack() }
     LaunchedEffect(tab.id, address, idx, fullscreenTick) { refreshCanGoBack() }
+    val fallbackMap by BrowserNetworkFallback.tabTransports.collectAsState()
+    val fallbackTransport = fallbackMap[tab.id]
+    LaunchedEffect(tab.id) { BrowserNetworkFallback.syncProxyForActiveTab(tab.id) }
 
     fun exitFullscreen() {
         act.hideCustomView(notifyWebView = true)
@@ -806,6 +812,27 @@ fun BrowserRoot(act: BrowserActivity) {
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(Icons.Default.QrCodeScanner, "Scan QR code", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        // Item 218: persistent small indicator while this tab is served over the fallback network.
+                        if (!showFull && fallbackTransport != null) {
+                            Box(
+                                Modifier
+                                    .padding(end = 4.dp)
+                                    .height(24.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(c.accentContainer)
+                                    .border(1.dp, c.accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                    .clickable { snack = fallbackTransport.detailNotice() }
+                                    .padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (fallbackTransport == FallbackTransport.CELLULAR) Icons.Default.SignalCellularAlt else Icons.Default.Wifi,
+                                    contentDescription = fallbackTransport.indicatorLabel(),
+                                    modifier = Modifier.size(14.dp),
+                                    tint = c.accent,
+                                )
                             }
                         }
                         // Item 146: BDDM's own download catcher, with the number of items found on this page.

@@ -25,6 +25,11 @@ class Prefs(private val ctx: Context) {
         get() = sp.getBoolean("wifiOnly", false)
         set(v) { sp.edit().putBoolean("wifiOnly", v).apply() }
 
+    /** Item 218: automatically retry failed browser pages on the other network (Wi-Fi <-> mobile data). */
+    var networkFallback: Boolean
+        get() = sp.getBoolean("networkFallback", true)
+        set(v) { sp.edit().putBoolean("networkFallback", v).apply() }
+
     var adBlocker: Boolean
         get() = sp.getBoolean("adBlocker", true)
         set(v) { sp.edit().putBoolean("adBlocker", v).apply() }

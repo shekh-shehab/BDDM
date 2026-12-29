@@ -8,6 +8,7 @@ import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -34,6 +35,8 @@ import com.shekh.bddm.data.YtDlp
 import com.shekh.bddm.data.formatBytes
 import com.shekh.bddm.data.TabThumbs
 import com.shekh.bddm.data.DesktopSite
+import com.shekh.bddm.data.FallbackTransport
+import com.shekh.bddm.data.NetworkFallbackPolicy
 
 /**
  * Keeps one WebView per tab so switching back (for example after a download
@@ -59,8 +62,11 @@ class TabWebViews {
         val wv = createBrowserWebView(act, context, tabId)
         views[tabId] = wv
         if (loadUrl) {
-            act.trustedLoad = true
-            wv.loadUrl(url.ifBlank { "about:blank" })
+            val target = url.ifBlank { "about:blank" }
+            BrowserNetworkFallback.prepareForNavigation(tabId, target) {
+                act.trustedLoad = true
+                wv.loadUrl(target)
+            }
         }
         return wv
     }
@@ -68,6 +74,7 @@ class TabWebViews {
     fun remove(id: String) {
         lastGesture.remove(id)
         TelegramDownloads.unregister(id)
+        BrowserNetworkFallback.onTabClosed(id)
         val wv = views.remove(id) ?: return
         (wv.parent as? ViewGroup)?.removeView(wv)
         try {
@@ -276,8 +283,89 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                     v?.post { BlobDownloads.fromPage(act, v, url, null, PageFiles.dataMime(url)) { closeIfEmptyPopup() } }
                 }
                 if (current()) act.ui.setProgress(tabId, 5)
+                // Item 218: arm hang detection on normal http(s) loads that have not tried fallback yet.
+                BrowserNetworkFallback.resetLoadProgress(tabId)
+                if (url != null && NetworkFallbackPolicy.isHttpUrl(url) &&
+                    BrowserNetworkFallback.isEnabled() &&
+                    BrowserNetworkFallback.activeTransportFor(tabId) == null &&
+                    !BrowserNetworkFallback.hasAttempted(tabId, url)
+                ) {
+                    val v = view
+                    BrowserNetworkFallback.scheduleHangTimer(tabId) {
+                        val alt = NetworkFallbackPolicy.shouldTriggerHangFallback(
+                            enabled = BrowserNetworkFallback.isEnabled(),
+                            url = url,
+                            progress = v?.progress ?: 0,
+                            committedVisible = BrowserNetworkFallback.isCommitted(tabId),
+                            alreadyTriedForLoad = BrowserNetworkFallback.hasAttempted(tabId, url),
+                            defaultTransport = BrowserNetworkFallback.defaultTransport,
+                        ) ?: return@scheduleHangTimer
+                        triggerFallback(v, url, alt, stopFirst = true)
+                    }
+                }
+            }
+            private fun triggerFallback(view: WebView?, url: String, alt: FallbackTransport, stopFirst: Boolean) {
+                if (view == null) return
+                BrowserNetworkFallback.cancelHangTimer(tabId)
+                BrowserNetworkFallback.markAttempted(tabId, url)
+                BrowserNetworkFallback.setTabTransport(tabId, alt)
+                if (stopFirst) {
+                    try { view.stopLoading() } catch (_: Exception) {}
+                }
+                BrowserNetworkFallback.activateFor(alt) { ok ->
+                    if (!ok) {
+                        BrowserNetworkFallback.setTabTransport(tabId, null)
+                        return@activateFor
+                    }
+                    BrowserNetworkFallback.setPendingNotice(tabId, alt)
+                    act.trustedLoad = true
+                    view.loadUrl(url)
+                }
+            }
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                BrowserNetworkFallback.markCommitted(tabId)
+                val noticeTransport = BrowserNetworkFallback.consumePendingNotice(tabId)
+                if (noticeTransport != null) {
+                    BrowserNetworkFallback.hostCache.remember(url ?: tab()?.url, noticeTransport)
+                    if (current()) act.ui.snack(noticeTransport.openedNotice())
+                }
+            }
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame != true) return
+                val u = request.url?.toString() ?: return
+                val code = error?.errorCode ?: return
+                BrowserNetworkFallback.cancelHangTimer(tabId)
+                // If this load was already running over the fallback network and still failed,
+                // stop cleanly so we never loop and don't leave a stale fallback indicator up.
+                if (BrowserNetworkFallback.activeTransportFor(tabId) != null) {
+                    BrowserNetworkFallback.consumePendingNotice(tabId)
+                    BrowserNetworkFallback.hostCache.forget(u)
+                    BrowserNetworkFallback.setTabTransport(tabId, null)
+                    BrowserNetworkFallback.deactivateProxy(stopServer = false)
+                    return
+                }
+                val alt = NetworkFallbackPolicy.shouldTriggerFallback(
+                    enabled = BrowserNetworkFallback.isEnabled(),
+                    isMainFrame = true,
+                    url = u,
+                    errorCode = code,
+                    alreadyTriedForLoad = BrowserNetworkFallback.hasAttempted(tabId, u),
+                    defaultTransport = BrowserNetworkFallback.defaultTransport,
+                ) ?: return
+                triggerFallback(view, u, alt, stopFirst = false)
             }
             override fun onPageFinished(view: WebView?, url: String?) {
+                BrowserNetworkFallback.cancelHangTimer(tabId)
+                val activeFallback = BrowserNetworkFallback.activeTransportFor(tabId)
+                if (activeFallback != null && url != null && NetworkFallbackPolicy.isHttpUrl(url)) {
+                    BrowserNetworkFallback.hostCache.remember(url, activeFallback)
+                    val pendingNotice = BrowserNetworkFallback.consumePendingNotice(tabId)
+                    if (pendingNotice != null && current()) {
+                        act.ui.snack(pendingNotice.openedNotice())
+                    }
+                }
                 view?.post { act.ui.onHistoryChanged() }
                 act.trustedLoad = false
                 val t = tab() ?: return
@@ -374,9 +462,36 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 val t = tab() ?: return false
                 // Item 195: sign-in hops (site -> Google/Apple/Firebase handler -> back) stay in this tab, so the
                 // handler finds the sessionStorage state it saved and the popup can still reach its opener.
-                if (!AuthFlow.movesToNewTab(t.url, u)) return false
-                view?.post { act.ui.considerOpen(tabId, u) }
-                return true
+                if (AuthFlow.movesToNewTab(t.url, u)) {
+                    view?.post { act.ui.considerOpen(tabId, u) }
+                    return true
+                }
+                // Item 218: staying in this tab — when following a link to a different site, switch back to
+                // the normal network unless the destination is remembered as needing fallback; and if it IS
+                // remembered, activate fallback up front so navigating that site doesn't fail on every click.
+                if (request?.isRedirect != true && BrowserNetworkFallback.isEnabled()) {
+                    val curFallback = BrowserNetworkFallback.activeTransportFor(tabId)
+                    val cached = BrowserNetworkFallback.hostCache.lookup(u)
+                    val def = BrowserNetworkFallback.defaultTransport
+                    if (curFallback != null && !NetworkFallbackPolicy.isSameSite(t.url, u) && cached == null) {
+                        BrowserNetworkFallback.clearAttempted(tabId)
+                        BrowserNetworkFallback.setTabTransport(tabId, null)
+                        BrowserNetworkFallback.deactivateProxy(stopServer = false) {
+                            act.trustedLoad = true
+                            view?.loadUrl(u)
+                        }
+                        return true
+                    } else if (curFallback == null && cached != null && def != null && cached != def) {
+                        BrowserNetworkFallback.setTabTransport(tabId, cached)
+                        BrowserNetworkFallback.activateFor(cached) { ok ->
+                            if (!ok) BrowserNetworkFallback.setTabTransport(tabId, null)
+                            act.trustedLoad = true
+                            view?.loadUrl(u)
+                        }
+                        return true
+                    }
+                }
+                return false
             }
         }
         webChromeClient = object : WebChromeClient() {
@@ -413,6 +528,9 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
             ): Boolean = act.fileChooser.show(filePathCallback, fileChooserParams)
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (newProgress >= NetworkFallbackPolicy.PROGRESS_COMMIT_THRESHOLD) {
+                    BrowserNetworkFallback.markCommitted(tabId)
+                }
                 if (current()) {
                     act.ui.setProgress(tabId, newProgress)
                     if (newProgress >= 100) act.refreshLayout?.isRefreshing = false

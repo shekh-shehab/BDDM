@@ -59,6 +59,7 @@ class BDDMApp : Application() {
         LaterStore.init(this)
         com.shekh.bddm.data.NetworkWatcher.init(this, prefs)
         com.shekh.bddm.data.NetworkWatcher.apply()
+        com.shekh.bddm.browser.BrowserNetworkFallback.init(this, prefs)
         val s = EngineHolder.snap.value
         if (s.contains("\"status\":\"Downloading\"") || s.contains("\"status\":\"Queued\"")) {
             com.shekh.bddm.data.Downloads.kick(this)

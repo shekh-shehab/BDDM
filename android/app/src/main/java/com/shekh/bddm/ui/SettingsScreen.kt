@@ -41,6 +41,7 @@ fun SettingsScreen() {
     val prefs = BDDMApp.instance.prefs
     var theme by remember { mutableStateOf(prefs.theme) }
     var wifiOnly by remember { mutableStateOf(prefs.wifiOnly) }
+    var networkFallback by remember { mutableStateOf(prefs.networkFallback) }
     var ad by remember { mutableStateOf(prefs.adBlocker) }
     var popups by remember { mutableStateOf(prefs.blockPopups) }
     var trackers by remember { mutableStateOf(prefs.blockTrackers) }
@@ -275,6 +276,16 @@ fun SettingsScreen() {
             HorizontalDivider(color = c.border, modifier = Modifier.padding(vertical = 2.dp))
             Toggle("Wi-Fi only", "Downloads pause on mobile data and continue on Wi-Fi.", wifiOnly) {
                 wifiOnly = it; prefs.wifiOnly = it; pushEngine("wifiOnly" to it); com.shekh.bddm.data.NetworkWatcher.apply()
+            }
+            HorizontalDivider(color = c.border, modifier = Modifier.padding(vertical = 2.dp))
+            Toggle(
+                "Auto-switch Wi-Fi and mobile data",
+                "In the BDDM browser, retry sites on the other connection if the current one fails. May use mobile data.",
+                networkFallback,
+            ) {
+                networkFallback = it
+                prefs.networkFallback = it
+                com.shekh.bddm.browser.BrowserNetworkFallback.onSettingChanged(it)
             }
             HorizontalDivider(color = c.border, modifier = Modifier.padding(vertical = 2.dp))
             Toggle("Show notifications", null, notify) {
