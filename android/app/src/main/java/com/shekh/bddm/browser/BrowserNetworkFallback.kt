@@ -13,6 +13,10 @@ import androidx.webkit.WebViewFeature
 import com.shekh.bddm.data.FallbackHostCache
 import com.shekh.bddm.data.FallbackTransport
 import com.shekh.bddm.data.NetworkFallbackPolicy
+import com.shekh.bddm.data.FallbackNavigationTracker
+import com.shekh.bddm.data.FinishKind
+import com.shekh.bddm.data.TimerAction
+import com.shekh.bddm.data.TimerDecision
 import com.shekh.bddm.data.Prefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +34,7 @@ import java.util.concurrent.Executor
  * path so the Wi-Fi-only download setting is never bypassed.
  */
 object BrowserNetworkFallback {
-    private const val REQUEST_TIMEOUT_MS = 4_500
+    private const val REQUEST_TIMEOUT_MS = 15_000
     private const val DIAL_TIMEOUT_MS = 12_000
 
     private val main = Handler(Looper.getMainLooper())
@@ -73,11 +77,21 @@ object BrowserNetworkFallback {
     /** Per-tab URL that already had a fallback attempt during this load (prevents infinite loops). */
     private val attemptedUrl = ConcurrentHashMap<String, String>()
 
-    /** Per-tab flag set once the current navigation commits visible content or reaches 30% progress. */
-    private val committed = ConcurrentHashMap<String, Boolean>()
+    /** Item 219: per-tab navigation state; the hang timer starts when the main-frame request starts. */
+    private val trackers = ConcurrentHashMap<String, FallbackNavigationTracker>()
 
     /** Per-tab hang-detection runnable. */
     private val hangRunnables = ConcurrentHashMap<String, Runnable>()
+
+    private fun tracker(tabId: String): FallbackNavigationTracker =
+        trackers.getOrPut(tabId) { FallbackNavigationTracker() }
+
+    /** Per-tab action when the hang timer fires, registered by the tab's WebViewClient. */
+    private val hangHandlers = ConcurrentHashMap<String, (String) -> Unit>()
+
+    fun setHangHandler(tabId: String, handler: (String) -> Unit) {
+        hangHandlers[tabId] = handler
+    }
 
     /** Currently visible tab id (for keeping ProxyController synced on tab switches). */
     @Volatile
@@ -125,27 +139,90 @@ object BrowserNetworkFallback {
         attemptedUrl.remove(tabId)
     }
 
-    fun isCommitted(tabId: String): Boolean = committed[tabId] == true
-
-    fun markCommitted(tabId: String) {
-        committed[tabId] = true
-        cancelHangTimer(tabId)
-    }
-
-    fun resetLoadProgress(tabId: String) {
-        committed[tabId] = false
-        cancelHangTimer(tabId)
-    }
-
-    fun scheduleHangTimer(tabId: String, onHang: () -> Unit) {
-        cancelHangTimer(tabId)
-        val r = Runnable {
-            hangRunnables.remove(tabId)
-            onHang()
+    private fun applyTimer(tabId: String, d: TimerDecision) {
+        when (d.action) {
+            TimerAction.START -> {
+                cancelHangTimer(tabId)
+                val gen = d.generation
+                val r = Runnable {
+                    hangRunnables.remove(tabId)
+                    val t = tracker(tabId)
+                    if (!t.timerStillValid(gen)) return@Runnable
+                    val u = t.url ?: return@Runnable
+                    hangHandlers[tabId]?.invoke(u)
+                }
+                hangRunnables[tabId] = r
+                main.postDelayed(r, NetworkFallbackPolicy.HANG_TIMEOUT_MS)
+            }
+            TimerAction.CANCEL -> cancelHangTimer(tabId)
+            TimerAction.KEEP, TimerAction.NONE -> {}
         }
-        hangRunnables[tabId] = r
-        main.postDelayed(r, NetworkFallbackPolicy.HANG_TIMEOUT_MS)
     }
+
+    private fun hangAllowed(tabId: String): Boolean =
+        isEnabled() && _tabTransports.value[tabId] == null
+
+    /** Item 219: the app is loading [url] in this tab (address bar, new tab, explicit loadUrl). */
+    fun onAppLoad(tabId: String, url: String) {
+        val d = tracker(tabId).onAppLoad(url)
+        if (d.action == TimerAction.START && !hangAllowed(tabId)) {
+            cancelHangTimer(tabId)
+            return
+        }
+        applyTimer(tabId, d)
+    }
+
+    /** Item 219: a main-frame request started. Call on the main thread. */
+    fun onMainFrameRequest(tabId: String, url: String, blocked: Boolean) {
+        val d = tracker(tabId).onMainFrameRequest(url, blocked)
+        if (d.action == TimerAction.START && !hangAllowed(tabId)) {
+            cancelHangTimer(tabId)
+            return
+        }
+        applyTimer(tabId, d)
+    }
+
+    /** onPageStarted / onPageCommitVisible: the server answered. */
+    fun onCommitted(tabId: String, url: String?) {
+        applyTimer(tabId, tracker(tabId).onCommitted(url))
+    }
+
+    fun onDownloadStarted(tabId: String) {
+        applyTimer(tabId, tracker(tabId).onDownloadStarted())
+    }
+
+    fun onMainFrameError(tabId: String) {
+        applyTimer(tabId, tracker(tabId).onMainFrameError())
+    }
+
+    fun onPageFinished(tabId: String, url: String?): FinishKind {
+        val kind = tracker(tabId).onFinished(url)
+        if (kind == FinishKind.STOPPED_BEFORE_RESPONSE) cancelHangTimer(tabId)
+        return kind
+    }
+
+    fun beginFallback(tabId: String, url: String, stopFailedLoad: Boolean) {
+        cancelHangTimer(tabId)
+        tracker(tabId).beginFallback(url, stopFailedLoad)
+    }
+
+    fun fallbackUnavailable(tabId: String) {
+        tracker(tabId).fallbackUnavailable()
+    }
+
+    fun onFallbackFailed(tabId: String) {
+        tracker(tabId).onFallbackFailed()
+    }
+
+    fun shouldCacheFallbackSuccess(tabId: String): Boolean = tracker(tabId).shouldCacheFallbackSuccess()
+
+    /** True when the normal-network load answered after fallback was decided but before the switch. */
+    fun answeredWhilePreparing(tabId: String): Boolean {
+        val t = tracker(tabId)
+        return t.fallbackActive && t.responded && !t.fallbackIssued()
+    }
+
+    fun isFallbackActive(tabId: String): Boolean = tracker(tabId).fallbackActive
 
     fun cancelHangTimer(tabId: String) {
         hangRunnables.remove(tabId)?.let { main.removeCallbacks(it) }
@@ -158,13 +235,16 @@ object BrowserNetworkFallback {
     fun consumePendingNotice(tabId: String): FallbackTransport? = pendingNotices.remove(tabId)
 
     fun setTabTransport(tabId: String, transport: FallbackTransport?) {
-        main.post {
+        // Updated immediately on the main thread so callbacks that follow see the new value.
+        val update = {
             val cur = _tabTransports.value
-            if (cur[tabId] == transport) return@post
-            val next = HashMap(cur)
-            if (transport == null) next.remove(tabId) else next[tabId] = transport
-            _tabTransports.value = next
+            if (cur[tabId] != transport) {
+                val next = HashMap(cur)
+                if (transport == null) next.remove(tabId) else next[tabId] = transport
+                _tabTransports.value = next
+            }
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) update() else main.post { update() }
     }
 
     /** Called when the user toggles the Settings switch. */
@@ -194,7 +274,8 @@ object BrowserNetworkFallback {
         cancelHangTimer(tabId)
         pendingNotices.remove(tabId)
         attemptedUrl.remove(tabId)
-        committed.remove(tabId)
+        trackers.remove(tabId)
+        hangHandlers.remove(tabId)
         setTabTransport(tabId, null)
         main.post {
             if (_tabTransports.value.isEmpty()) {
@@ -310,7 +391,7 @@ object BrowserNetworkFallback {
         if (clearCache) hostCache.clear()
         pendingNotices.clear()
         attemptedUrl.clear()
-        committed.clear()
+        trackers.values.forEach { it.reset() }
         hangRunnables.values.forEach { main.removeCallbacks(it) }
         hangRunnables.clear()
         _tabTransports.value = emptyMap()

@@ -498,6 +498,7 @@ fun BrowserRoot(act: BrowserActivity) {
         BrowserNetworkFallback.clearAttempted(tab.id)
         BrowserNetworkFallback.prepareForNavigation(tab.id, url) {
             act.trustedLoad = true
+            BrowserNetworkFallback.onAppLoad(tab.id, url)
             act.webView?.loadUrl(url)
         }
     }

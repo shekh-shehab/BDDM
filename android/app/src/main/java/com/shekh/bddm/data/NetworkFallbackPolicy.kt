@@ -293,3 +293,231 @@ object LoopbackProxyParser {
         return out
     }
 }
+
+
+/**
+ * Item 219: what the hang timer should do after a navigation event.
+ * START: arm a new 12 s timer for [generation]. KEEP: leave a running timer alone. CANCEL: drop it.
+ */
+enum class TimerAction { NONE, START, KEEP, CANCEL }
+
+data class TimerDecision(val action: TimerAction, val generation: Int = 0)
+
+enum class FinishKind {
+    /** onPageFinished of an older navigation that was aborted when a newer one started. */
+    STALE,
+    /** The load that failed over to the other network was stopped; says nothing about the fallback load. */
+    FALLBACK_ABORT,
+    /** The current navigation ended before the server answered (for example the user stopped it). */
+    STOPPED_BEFORE_RESPONSE,
+    /** The current navigation ended after the server answered. */
+    FINISHED,
+}
+
+/**
+ * Item 219: per-tab navigation state for the Wi-Fi <-> mobile data hang fallback.
+ *
+ * The timer is armed when a main-frame request starts (shouldInterceptRequest, or the app's own
+ * loadUrl call), not in onPageStarted, which Chromium WebView posts only once the navigation has
+ * committed, i.e. after the server answered. onPageStarted / onPageCommitVisible mean "the server
+ * answered" and cancel the timer.
+ *
+ * Every navigation gets a generation number so late callbacks from an older navigation (an aborted
+ * load posts onPageFinished with net::ERR_ABORTED) cannot cancel or disturb the current one.
+ */
+class FallbackNavigationTracker {
+    var generation: Int = 0
+        private set
+    var url: String? = null
+        private set
+
+    /** True from the moment the main-frame request starts until the server answers. */
+    var waitingForResponse: Boolean = false
+        private set
+    var responded: Boolean = false
+        private set
+
+    private var unfinished = 0
+    private var staleFinishes = 0
+    private var awaitingIntercept = false
+    private var appLoadUrl: String? = null
+    private var download = false
+
+    /** Fallback decided (hang or error) and the alternate network is being prepared or used. */
+    var fallbackActive: Boolean = false
+        private set
+    private var fallbackAbortExpected = false
+    var fallbackLoadIssued: Boolean = false
+        private set
+    var fallbackResponded: Boolean = false
+        private set
+    var fallbackFailed: Boolean = false
+        private set
+
+    private fun sameUrl(a: String?, b: String?): Boolean {
+        if (a == null || b == null) return false
+        return a.substringBefore('#') == b.substringBefore('#')
+    }
+
+    private fun beginNavigation(newUrl: String, expectIntercept: Boolean): TimerDecision {
+        if (unfinished > 0) staleFinishes += unfinished
+        unfinished += 1
+        generation += 1
+        url = newUrl
+        waitingForResponse = true
+        responded = false
+        download = false
+        awaitingIntercept = expectIntercept
+        appLoadUrl = if (expectIntercept) newUrl else null
+        fallbackActive = false
+        fallbackAbortExpected = false
+        fallbackLoadIssued = false
+        fallbackResponded = false
+        fallbackFailed = false
+        return TimerDecision(TimerAction.START, generation)
+    }
+
+    /** The app itself is loading [loadUrl] in this tab (address bar, new tab, link moved to this tab). */
+    fun onAppLoad(loadUrl: String): TimerDecision {
+        if (fallbackActive && fallbackLoadIssued.not() && sameUrl(loadUrl, url)) {
+            // The fallback retry of the page that failed.
+            fallbackLoadIssued = true
+            return TimerDecision(TimerAction.CANCEL, generation)
+        }
+        if (!NetworkFallbackPolicy.isHttpUrl(loadUrl)) {
+            awaitingIntercept = false
+            return TimerDecision(TimerAction.NONE, generation)
+        }
+        return beginNavigation(loadUrl, expectIntercept = true)
+    }
+
+    /** A main-frame request started (WebViewClient.shouldInterceptRequest, isForMainFrame). */
+    fun onMainFrameRequest(requestUrl: String, blocked: Boolean = false): TimerDecision {
+        if (!NetworkFallbackPolicy.isHttpUrl(requestUrl)) return TimerDecision(TimerAction.NONE, generation)
+        if (blocked) {
+            if (waitingForResponse) {
+                waitingForResponse = false
+                return TimerDecision(TimerAction.CANCEL, generation)
+            }
+            return TimerDecision(TimerAction.NONE, generation)
+        }
+        if (fallbackActive) {
+            // Request of the fallback retry (or a redirect hop we cannot see). Never re-arm.
+            fallbackLoadIssued = true
+            url = requestUrl
+            return TimerDecision(TimerAction.CANCEL, generation)
+        }
+        if (awaitingIntercept && waitingForResponse) {
+            // The request for the load the app just started.
+            awaitingIntercept = false
+            url = requestUrl
+            return TimerDecision(TimerAction.KEEP, generation)
+        }
+        if (awaitingIntercept && !waitingForResponse && sameUrl(requestUrl, appLoadUrl)) {
+            // App load already answered (fast response) before its request callback reached the main thread.
+            awaitingIntercept = false
+            return TimerDecision(TimerAction.NONE, generation)
+        }
+        return beginNavigation(requestUrl, expectIntercept = false)
+    }
+
+    /** onPageStarted / onPageCommitVisible: the navigation committed, so the server answered. */
+    fun onCommitted(committedUrl: String?): TimerDecision {
+        if (fallbackActive) {
+            if (fallbackLoadIssued) fallbackResponded = true
+            responded = true
+            waitingForResponse = false
+            return TimerDecision(TimerAction.CANCEL, generation)
+        }
+        if (!waitingForResponse && responded) return TimerDecision(TimerAction.NONE, generation)
+        responded = true
+        waitingForResponse = false
+        if (committedUrl != null && NetworkFallbackPolicy.isHttpUrl(committedUrl)) url = committedUrl
+        return TimerDecision(TimerAction.CANCEL, generation)
+    }
+
+    fun onDownloadStarted(): TimerDecision {
+        download = true
+        waitingForResponse = false
+        return TimerDecision(TimerAction.CANCEL, generation)
+    }
+
+    /** Main-frame network error on the normal network, before any fallback. */
+    fun onMainFrameError(): TimerDecision {
+        waitingForResponse = false
+        awaitingIntercept = false
+        return TimerDecision(TimerAction.CANCEL, generation)
+    }
+
+    /** Fallback was triggered for [failedUrl]; the failed load will be stopped (abort finish expected). */
+    fun beginFallback(failedUrl: String, stopFailedLoad: Boolean) {
+        fallbackActive = true
+        // The failed navigation still ends with onPageFinished (after an error, or ERR_ABORTED after stopLoading).
+        fallbackAbortExpected = true
+        fallbackLoadIssued = false
+        fallbackResponded = false
+        fallbackFailed = false
+        waitingForResponse = false
+        awaitingIntercept = false
+        url = failedUrl
+    }
+
+    /** The alternate network could not be used; the tab stays on the normal network. */
+    fun fallbackUnavailable() {
+        fallbackActive = false
+        fallbackAbortExpected = false
+        fallbackLoadIssued = false
+    }
+
+    /** The fallback load itself failed with a network error. */
+    fun onFallbackFailed() {
+        fallbackFailed = true
+        fallbackActive = false
+        fallbackAbortExpected = false
+    }
+
+    fun onFinished(finishedUrl: String?): FinishKind {
+        if (staleFinishes > 0) {
+            staleFinishes -= 1
+            if (unfinished > 0) unfinished -= 1
+            return FinishKind.STALE
+        }
+        if (fallbackActive && fallbackAbortExpected) {
+            fallbackAbortExpected = false
+            if (unfinished > 0) unfinished -= 1
+            return FinishKind.FALLBACK_ABORT
+        }
+        if (unfinished > 0) unfinished -= 1
+        if (waitingForResponse && !responded) {
+            waitingForResponse = false
+            awaitingIntercept = false
+            return FinishKind.STOPPED_BEFORE_RESPONSE
+        }
+        return FinishKind.FINISHED
+    }
+
+    /** True when the hang timer armed for [timerGeneration] may still trigger fallback. */
+    fun timerStillValid(timerGeneration: Int): Boolean =
+        timerGeneration == generation && waitingForResponse && !responded && !download && !fallbackActive
+
+    /** Only a fallback load that was actually issued and answered may be remembered as working. */
+    fun fallbackIssued(): Boolean = fallbackLoadIssued
+
+    fun shouldCacheFallbackSuccess(): Boolean =
+        fallbackActive && fallbackLoadIssued && fallbackResponded && !fallbackFailed
+
+    fun reset() {
+        waitingForResponse = false
+        responded = false
+        unfinished = 0
+        staleFinishes = 0
+        awaitingIntercept = false
+        download = false
+        fallbackActive = false
+        fallbackAbortExpected = false
+        fallbackLoadIssued = false
+        fallbackResponded = false
+        fallbackFailed = false
+        generation += 1
+    }
+}

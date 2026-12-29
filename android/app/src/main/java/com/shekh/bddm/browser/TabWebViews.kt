@@ -65,6 +65,7 @@ class TabWebViews {
             val target = url.ifBlank { "about:blank" }
             BrowserNetworkFallback.prepareForNavigation(tabId, target) {
                 act.trustedLoad = true
+                BrowserNetworkFallback.onAppLoad(tabId, target)
                 wv.loadUrl(target)
             }
         }
@@ -176,6 +177,8 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
         // Items 171 / 172: long-press menu for images and links.
         LongPressSupport.attach(this, act, tabId)
         setDownloadListener { dUrl, dUa, disposition, mime, length ->
+            // Item 219: a download is not a page that hangs, so never switch networks for it.
+            BrowserNetworkFallback.onDownloadStarted(tabId)
             if (BlobDownloads.isPageFile(dUrl)) {
                 // Item 185: the file only exists inside the page, so the page reads it and gives it to the app.
                 // Item 200: a popup tab that only existed to get this file is closed once the save ends.
@@ -224,6 +227,18 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val pageHost = AdBlocker.hostOf(tab()?.url ?: "") ?: request.url.host ?: ""
                 val blockedResp = ad.intercept(request, pageHost)
+                // Item 219: a main-frame request starts here, before the server answers (onPageStarted only
+                // comes after the navigation commits). Redirect hops are not reported again, so the timer
+                // keeps running across redirects. Called on a background thread, so post to the main thread.
+                if (request.isForMainFrame) {
+                    val reqUrl = request.url?.toString()
+                    if (reqUrl != null) {
+                        val blocked = blockedResp != null
+                        owner.post {
+                            BrowserNetworkFallback.onMainFrameRequest(tabId, reqUrl, blocked)
+                        }
+                    }
+                }
                 if (blockedResp != null) return blockedResp
                 try { recordRequest(tabId, request, pageHost, ad, tab()?.url ?: "") } catch (_: Throwable) {}
                 return null
@@ -283,48 +298,62 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                     v?.post { BlobDownloads.fromPage(act, v, url, null, PageFiles.dataMime(url)) { closeIfEmptyPopup() } }
                 }
                 if (current()) act.ui.setProgress(tabId, 5)
-                // Item 218: arm hang detection on normal http(s) loads that have not tried fallback yet.
-                BrowserNetworkFallback.resetLoadProgress(tabId)
-                if (url != null && NetworkFallbackPolicy.isHttpUrl(url) &&
-                    BrowserNetworkFallback.isEnabled() &&
-                    BrowserNetworkFallback.activeTransportFor(tabId) == null &&
-                    !BrowserNetworkFallback.hasAttempted(tabId, url)
-                ) {
-                    val v = view
-                    BrowserNetworkFallback.scheduleHangTimer(tabId) {
-                        val alt = NetworkFallbackPolicy.shouldTriggerHangFallback(
-                            enabled = BrowserNetworkFallback.isEnabled(),
-                            url = url,
-                            progress = v?.progress ?: 0,
-                            committedVisible = BrowserNetworkFallback.isCommitted(tabId),
-                            alreadyTriedForLoad = BrowserNetworkFallback.hasAttempted(tabId, url),
-                            defaultTransport = BrowserNetworkFallback.defaultTransport,
-                        ) ?: return@scheduleHangTimer
-                        triggerFallback(v, url, alt, stopFirst = true)
-                    }
-                }
+                // Item 219: onPageStarted means the navigation committed, i.e. the server answered.
+                BrowserNetworkFallback.onCommitted(tabId, url)
+            }
+            init {
+                // Item 219: the hang timer now starts when the main-frame request starts.
+                BrowserNetworkFallback.setHangHandler(tabId) { hung -> onHang(hung) }
+            }
+            private fun onHang(url: String) {
+                val alt = NetworkFallbackPolicy.shouldTriggerHangFallback(
+                    enabled = BrowserNetworkFallback.isEnabled(),
+                    url = url,
+                    progress = 0,
+                    committedVisible = false,
+                    alreadyTriedForLoad = BrowserNetworkFallback.hasAttempted(tabId, url),
+                    defaultTransport = BrowserNetworkFallback.defaultTransport,
+                ) ?: return
+                if (BrowserNetworkFallback.activeTransportFor(tabId) != null) return
+                triggerFallback(owner, url, alt, stopFirst = true)
             }
             private fun triggerFallback(view: WebView?, url: String, alt: FallbackTransport, stopFirst: Boolean) {
                 if (view == null) return
                 BrowserNetworkFallback.cancelHangTimer(tabId)
                 BrowserNetworkFallback.markAttempted(tabId, url)
-                BrowserNetworkFallback.setTabTransport(tabId, alt)
-                if (stopFirst) {
-                    try { view.stopLoading() } catch (_: Exception) {}
-                }
+                BrowserNetworkFallback.beginFallback(tabId, url, stopFailedLoad = stopFirst)
+                // Item 219: for a hang, keep the original load running until the other network is ready,
+                // so a page that answers meanwhile is not thrown away and a failed switch leaves it alone.
                 BrowserNetworkFallback.activateFor(alt) { ok ->
                     if (!ok) {
+                        BrowserNetworkFallback.fallbackUnavailable(tabId)
                         BrowserNetworkFallback.setTabTransport(tabId, null)
+                        if (current()) {
+                            act.ui.snack(
+                                if (alt == FallbackTransport.CELLULAR) "Couldn't switch to mobile data"
+                                else "Couldn't switch to Wi-Fi"
+                            )
+                        }
                         return@activateFor
                     }
+                    if (stopFirst && BrowserNetworkFallback.answeredWhilePreparing(tabId)) {
+                        // The page answered over the normal network while the other one was being prepared.
+                        BrowserNetworkFallback.fallbackUnavailable(tabId)
+                        return@activateFor
+                    }
+                    BrowserNetworkFallback.setTabTransport(tabId, alt)
+                    if (stopFirst) {
+                        try { view.stopLoading() } catch (_: Exception) {}
+                    }
                     BrowserNetworkFallback.setPendingNotice(tabId, alt)
+                    BrowserNetworkFallback.onAppLoad(tabId, url)
                     act.trustedLoad = true
                     view.loadUrl(url)
                 }
             }
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
-                BrowserNetworkFallback.markCommitted(tabId)
+                BrowserNetworkFallback.onCommitted(tabId, url)
                 val noticeTransport = BrowserNetworkFallback.consumePendingNotice(tabId)
                 if (noticeTransport != null) {
                     BrowserNetworkFallback.hostCache.remember(url ?: tab()?.url, noticeTransport)
@@ -336,12 +365,13 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 if (request?.isForMainFrame != true) return
                 val u = request.url?.toString() ?: return
                 val code = error?.errorCode ?: return
-                BrowserNetworkFallback.cancelHangTimer(tabId)
+                BrowserNetworkFallback.onMainFrameError(tabId)
                 // If this load was already running over the fallback network and still failed,
                 // stop cleanly so we never loop and don't leave a stale fallback indicator up.
                 if (BrowserNetworkFallback.activeTransportFor(tabId) != null) {
                     BrowserNetworkFallback.consumePendingNotice(tabId)
                     BrowserNetworkFallback.hostCache.forget(u)
+                    BrowserNetworkFallback.onFallbackFailed(tabId)
                     BrowserNetworkFallback.setTabTransport(tabId, null)
                     BrowserNetworkFallback.deactivateProxy(stopServer = false)
                     return
@@ -357,9 +387,14 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                 triggerFallback(view, u, alt, stopFirst = false)
             }
             override fun onPageFinished(view: WebView?, url: String?) {
-                BrowserNetworkFallback.cancelHangTimer(tabId)
+                // Item 219: a late finish of an aborted older load, or of the load that was stopped to
+                // retry on the other network, must not cancel the new timer or count as fallback success.
+                val finishKind = BrowserNetworkFallback.onPageFinished(tabId, url)
                 val activeFallback = BrowserNetworkFallback.activeTransportFor(tabId)
-                if (activeFallback != null && url != null && NetworkFallbackPolicy.isHttpUrl(url)) {
+                if (finishKind == com.shekh.bddm.data.FinishKind.FINISHED &&
+                    BrowserNetworkFallback.shouldCacheFallbackSuccess(tabId) &&
+                    activeFallback != null && url != null && NetworkFallbackPolicy.isHttpUrl(url)
+                ) {
                     BrowserNetworkFallback.hostCache.remember(url, activeFallback)
                     val pendingNotice = BrowserNetworkFallback.consumePendingNotice(tabId)
                     if (pendingNotice != null && current()) {
@@ -404,8 +439,8 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
             }
             private fun openAppLink(view: WebView?, link: com.shekh.bddm.data.AppLink) {
                 when (val r = AppLinkLauncher.launch(act, link)) {
-                    is AppLinkOutcome.LoadPage -> { act.trustedLoad = true; view?.loadUrl(r.url) }
-                    is AppLinkOutcome.PlayStoreWeb -> { act.trustedLoad = true; view?.loadUrl(r.url) }
+                    is AppLinkOutcome.LoadPage -> { act.trustedLoad = true; BrowserNetworkFallback.onAppLoad(tabId, r.url); view?.loadUrl(r.url) }
+                    is AppLinkOutcome.PlayStoreWeb -> { act.trustedLoad = true; BrowserNetworkFallback.onAppLoad(tabId, r.url); view?.loadUrl(r.url) }
                     is AppLinkOutcome.Launched, is AppLinkOutcome.PlayStoreApp -> { TabWebViews.consumeGesture(tabId); closeIfEmptyPopup() }
                     else -> {}
                 }
@@ -478,6 +513,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                         BrowserNetworkFallback.setTabTransport(tabId, null)
                         BrowserNetworkFallback.deactivateProxy(stopServer = false) {
                             act.trustedLoad = true
+                            BrowserNetworkFallback.onAppLoad(tabId, u)
                             view?.loadUrl(u)
                         }
                         return true
@@ -486,6 +522,7 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
                         BrowserNetworkFallback.activateFor(cached) { ok ->
                             if (!ok) BrowserNetworkFallback.setTabTransport(tabId, null)
                             act.trustedLoad = true
+                            BrowserNetworkFallback.onAppLoad(tabId, u)
                             view?.loadUrl(u)
                         }
                         return true
@@ -528,9 +565,8 @@ private fun createBrowserWebView(act: BrowserActivity, context: android.content.
             ): Boolean = act.fileChooser.show(filePathCallback, fileChooserParams)
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                if (newProgress >= NetworkFallbackPolicy.PROGRESS_COMMIT_THRESHOLD) {
-                    BrowserNetworkFallback.markCommitted(tabId)
-                }
+                // Item 219: progress is not used as a "server answered" signal; onPageStarted and
+                // onPageCommitVisible are, and they only arrive once the navigation commits.
                 if (current()) {
                     act.ui.setProgress(tabId, newProgress)
                     if (newProgress >= 100) act.refreshLayout?.isRefreshing = false
