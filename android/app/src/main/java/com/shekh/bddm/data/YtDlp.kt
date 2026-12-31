@@ -177,13 +177,20 @@ object YtDlp {
             req.addOption("--skip-download")
             req.addOption("--socket-timeout", "20")
             val out = useLock.read { YoutubeDL.getInstance().execute(req, null, null) }
-            return parseInfo(out.out ?: out.err ?: "{}", url)
+            return withTikTokOriginal(parseInfo(out.out ?: out.err ?: "{}", url), url)
         } catch (first: Throwable) {
             if (first is InterruptedException || first is YoutubeDL.CanceledException) throw first
             // Item 202: TikTok web pages gate sensitive/age-restricted posts behind a login wall.
             if (TikTokFallback.shouldFallback(url, first.message.orEmpty())) {
                 val fallback = try { TikTokFallback.probe(url) } catch (_: Throwable) { null }
-                if (fallback != null) return fallback
+                if (fallback != null) return withTikTokOriginal(fallback, url)
+                // Item 220: even when no other source answers, the original file alone can still be offered.
+                val orig = try { TikTokOriginal.lookup(url) } catch (_: Throwable) { null }
+                if (orig != null) {
+                    val id = TikTokFallback.extractVideoId(url).orEmpty()
+                    val bare = VideoInfo(url, if (id.isNotBlank()) "TikTok video $id" else "TikTok video", "TikTok", "", "", emptyList())
+                    return TikTokOriginal.merge(bare, orig)
+                }
             }
             throw first
         } finally {
@@ -235,6 +242,13 @@ object YtDlp {
         if (approx > 0) return approx
         val tbr = f.optDouble("tbr", 0.0)
         return if (!tbr.isNaN() && tbr > 0 && durationSec > 0) (tbr * 1000.0 / 8.0 * durationSec).toLong() else 0L
+    }
+
+    /** Item 220: adds TikTok's original (often 1080p) file as the top quality when it beats the listed ones. */
+    private fun withTikTokOriginal(info: VideoInfo, url: String): VideoInfo {
+        if (!TikTokFallback.isTikTokUrl(url)) return info
+        val orig = try { TikTokOriginal.lookup(url) } catch (_: Throwable) { null }
+        return TikTokOriginal.merge(info, orig)
     }
 
     /** Every video on a profile / playlist / channel page (flat, no download). Max 300. */
@@ -440,6 +454,19 @@ object YtDlp {
             stdoutLines.addLast(line)
         }
         val target = File(dir, allocated)
+        // Item 220: a TikTok quality that names the original (1080p) file, or "best", downloads that file directly.
+        if (TikTokFallback.isTikTokUrl(url) && !formatId.startsWith("audio:") && formatId != "bestaudio") {
+            val orig = try { TikTokOriginal.lookup(url) } catch (_: Throwable) { null }
+            if (orig != null) {
+                val known = probeCache.get(url)
+                if (TikTokOriginal.wantsOriginal(formatId, orig, known)) {
+                    onProgress(0f, 0L, "[BDDM] Downloading original quality ${orig.width}x${orig.height}")
+                    val saved = TikTokOriginal.download(orig, target, onProgress)
+                    if (saved != null) return saved
+                    keepStdout("[BDDM] Original quality download failed; using the normal quality")
+                }
+            }
+        }
         // Bug 156: parts kept by an earlier failed merge may start with a fake picture; clean them
         // first so a Retry merges them without downloading again. Parts of normal sites are not touched.
         cleanDisguisedParts(target, onProgress)
