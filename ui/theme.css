@@ -415,3 +415,24 @@ input[type=range] { accent-color: var(--accent); }
 
 /* Item 216: ensure [hidden] always hides flex/grid elements cleanly */
 [hidden]:not(.autoclose) { display: none !important; }
+
+/* Item 224: cohesive PC polish across main window and compact dialogs */
+.ico svg { width: 19px; height: 19px; display: block; flex: none; }
+.nav svg.nav-ico { order: -1; width: 15px; height: 15px; flex: none; opacity: .78; transition: opacity .15s ease; }
+.nav:hover svg.nav-ico, .nav.on svg.nav-ico, .nav.active svg.nav-ico { opacity: 1; }
+.stat { transition: border-color .16s ease, box-shadow .16s ease; }
+.stat:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+.compact-win header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 13px 18px;
+}
+.compact-win .value {
+  transition: border-color .15s ease, background .15s ease;
+}
+.compact-win .value:hover { border-color: var(--border-strong); }
+.q-opt, .opt-card {
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.q-opt:hover, .opt-card:hover { border-color: var(--border-strong); }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); }

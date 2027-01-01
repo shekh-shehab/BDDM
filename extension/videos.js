@@ -42,7 +42,7 @@ function updateBadge(tabId) {
   const t = tabVideos.get(tabId);
   const n = t ? t.list.length : 0;
   api.action.setBadgeText({ tabId, text: n ? String(n) : "" }).catch(() => {});
-  if (n) api.action.setBadgeBackgroundColor({ tabId, color: "#2563eb" }).catch(() => {});
+  if (n) api.action.setBadgeBackgroundColor({ tabId, color: "#3b6cf5" }).catch(() => {});
   if (n && api.action.setBadgeTextColor) api.action.setBadgeTextColor({ tabId, color: "#ffffff" }).catch(() => {});
 }
 
@@ -62,6 +62,9 @@ function addVideo(tabId, page, v) {
   if (v.kind === "page") t.list.unshift(v); else t.list.push(v);
   saveTabs();
   updateBadge(tabId);
+  try {
+    api.tabs.sendMessage(tabId, { type: "bddm-videos-updated" }).catch(() => {});
+  } catch (e) { /* tab may have no listener */ }
   return true;
 }
 
@@ -230,8 +233,11 @@ async function hlsIsVariant(url, details, pre) {
     const at = text.indexOf("#EXTM3U");
     if (at < 0) return { variant: false, children: [], encrypted: looksEncrypted(text) };
     text = text.slice(at);
-    if (/#EXT-X-STREAM-INF/i.test(text)) return { variant: false, children: hlsChildren(url, text), encrypted: false };
-    return { variant: /#EXTINF/i.test(text), children: [], encrypted: false };
+    if (/#EXT-X-STREAM-INF/i.test(text)) {
+      const variants = typeof parseHlsVariants === "function" ? parseHlsVariants(url, text) : [];
+      return { variant: false, children: hlsChildren(url, text), variants, encrypted: false };
+    }
+    return { variant: /#EXTINF/i.test(text), children: [], variants: [], encrypted: false };
   } catch (e) {
     return { variant: false, children: [], encrypted: false, failed: true };
   }
@@ -353,11 +359,14 @@ async function onMediaResponse(details) {
     if (r.variant && t.list.some((x) => x.kind === "hls" && x.master)) return;
     const v = { url: details.url, kind, master: !r.variant, title: tab.title || "",
       label: streamLabel(details.url, kind) + (r.encrypted ? " (encrypted)" : ""), encrypted: !!r.encrypted,
+      variants: r.variants || [],
       frame: frameOf(details, tab.url) };
     addVideo(details.tabId, tab.url, v);
     return;
   }
+  const clen = parseInt(headerOf(details.responseHeaders, "content-length") || "", 10) || 0;
   const v = { url: details.url, kind, title: tab.title || "", label: streamLabel(details.url, kind),
+    size: clen > 0 ? clen : 0,
     frame: frameOf(details, tab.url) };
   addVideo(details.tabId, tab.url, v);
 }
@@ -430,25 +439,29 @@ async function sendVideo(url, tab, title, extras) {
   if (tab) {
     await loadTabs();
     const t = tabVideos.get(tab.id);
-    v = t ? t.list.find((x) => x.url === url) : null;
+    const masterUrl = extras && extras.masterUrl ? extras.masterUrl : "";
+    v = t ? (t.list.find((x) => x.url === url) || (masterUrl ? t.list.find((x) => x.url === masterUrl) : null)) : null;
   }
-  const frame = v && isWebUrl(v.frame) ? v.frame : "";
-  const referer = (v && (v.kind === "hls" || v.kind === "dash") && frame) ? frame : (frame || tabUrl);
+  const extraFrame = extras && isWebUrl(extras.frame) ? extras.frame : "";
+  const frame = (v && isWebUrl(v.frame) ? v.frame : "") || extraFrame;
+  const effectiveKind = (extras && extras.itemKind) || (v && v.kind) || "";
+  const isStream = effectiveKind === "hls" || effectiveKind === "dash";
+  const referer = (isStream && frame) ? frame : (frame || tabUrl);
   const cookieRef = frame || tabUrl;
   const req = {
     // 1.4.2: the player frame and the tab's page, so BDDM can try the other
     // Referers when the video server refuses the first one (HTTP 403).
     frame, page: tabUrl,
     // A video file itself ("file") goes to BDDM's fast engine, not yt-dlp.
-    url, referer, kind: v && v.kind === "file" ? "media" : "video", title: title || (tab && tab.title) || "",
-    stream: v && (v.kind === "hls" || v.kind === "dash") ? v.kind : "",
+    url, referer, kind: effectiveKind === "file" ? "media" : "video", title: title || (tab && tab.title) || "",
+    stream: isStream ? effectiveKind : "",
     cookie: await cookieHeader(url, { referer: cookieRef, storeId: tab && tab.cookieStoreId }),
   };
   const thumb = extras && extras.thumbnail ? safeThumbnail(extras.thumbnail) : "";
   if (thumb) req.thumbnail = thumb;
   if (extras && extras.dialog) req.dialog = true;
   await withBrowserDetails(req, [url], { referer: cookieRef, storeId: tab && tab.cookieStoreId });
-  if (v && (v.kind === "hls" || v.kind === "dash")) {
+  if (isStream) {
     if (frame && (!req.referer || /^https?:\/\/[^/]+\/?$/.test(req.referer))) req.referer = frame;
     ensureReqOrigin(req, frame, tabUrl);
   }
@@ -498,8 +511,69 @@ async function handleOverlayDownload(msg, sender) {
   return { ok: false, error: res.error || "BDDM could not add this video." };
 }
 
+async function handleOverlayListVideos(msg, sender) {
+  const tab = sender && sender.tab ? sender.tab : null;
+  const tabUrl = (tab && isWebUrl(tab.url) ? tab.url : "") || (msg && msg.tabUrl) || "";
+  const frameUrl = (msg && msg.frameUrl) || (sender && sender.url) || "";
+  await loadTabs();
+  if (tab && isWebUrl(tab.url)) await checkTabPage(tab.id, tab);
+  let list = (tab && tabVideos.get(tab.id) && tabVideos.get(tab.id).list) || [];
+  if (tab && isWebUrl(tabUrl) && typeof isTelegramWebHost === "function" && isTelegramWebHost(hostOf(tabUrl)) && typeof scanTelegramTabVideos === "function") {
+    const hasTg = list.some((x) => x && x.kind === "telegram");
+    if (!hasTg) {
+      const scanned = await scanTelegramTabVideos(tab.id);
+      if (scanned && scanned.length) list = list.concat(scanned);
+    }
+  }
+  const items = typeof buildOverlayMenuItems === "function" ? buildOverlayMenuItems({
+    tabUrl,
+    frameUrl,
+    canonicalUrl: (msg && msg.canonicalUrl) || "",
+    nearbyUrl: (msg && msg.nearbyUrl) || "",
+    videoSrc: (msg && msg.videoSrc) || "",
+    title: (msg && msg.title) || (tab && tab.title) || "",
+    thumbnail: (msg && msg.thumbnail) || "",
+    duration: Number(msg && msg.duration) || 0,
+    list,
+  }, videoPageInfo) : [];
+  return { ok: true, items };
+}
+
+async function handleOverlayDownloadItem(msg, sender) {
+  const tab = sender && sender.tab ? sender.tab : null;
+  const tabUrl = (tab && isWebUrl(tab.url) ? tab.url : "") || (msg && msg.tabUrl) || "";
+  const url = String((msg && (msg.sendUrl || msg.url)) || "").trim();
+  if (!url) return { ok: false, error: "No video link to download." };
+  const title = (msg && msg.title) || (tab && tab.title) || "";
+  if (typeof isTelegramStreamUrl === "function" && isTelegramStreamUrl(url) && tab && typeof startTelegramTabStream === "function") {
+    return startTelegramTabStream(tab.id, url, title, tabUrl);
+  }
+  const res = await sendVideo(url, tab, title, {
+    thumbnail: (msg && msg.thumbnail) || "",
+    masterUrl: (msg && msg.masterUrl) || "",
+    frame: (msg && msg.frame) || "",
+    itemKind: (msg && msg.itemKind) || "",
+    dialog: true,
+  });
+  if (res.kind === "ok" || res.kind === "window" || res.kind === "duplicate") {
+    return { ok: true, url, kind: res.kind };
+  }
+  if (res.kind === "offline") {
+    return { ok: false, offline: true, error: "BDDM is not running. Start BDDM first, then try again." };
+  }
+  return { ok: false, error: res.error || "BDDM could not add this video." };
+}
+
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || sender.id !== api.runtime.id) return false;
+  if (msg.type === "overlayListVideos") {
+    handleOverlayListVideos(msg, sender).then(sendResponse, (e) => sendResponse({ ok: false, items: [], error: e.message }));
+    return true;
+  }
+  if (msg.type === "overlayDownloadItem") {
+    handleOverlayDownloadItem(msg, sender).then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
   if (msg.type === "listVideos") {
     videosForTab(msg.tabId).then((list) => sendResponse({ ok: true, list }), () => sendResponse({ ok: true, list: [] }));
     return true;
@@ -514,7 +588,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (typeof isTelegramStreamUrl === "function" && isTelegramStreamUrl(msg.url) && tab && typeof startTelegramTabStream === "function") {
         return startTelegramTabStream(tab.id, msg.url, msg.title || "", tab.url || "");
       }
-      const res = await sendVideo(msg.url, tab, msg.title);
+      const res = await sendVideo(msg.url, tab, msg.title, { masterUrl: msg.masterUrl || "", itemKind: msg.itemKind || "" });
       if (res.kind === "ok") return { ok: true };
       if (res.kind === "offline") return { ok: false, error: "BDDM is not running. Start it first, then try again." };
       return { ok: false, error: res.error || "BDDM could not add this video." };

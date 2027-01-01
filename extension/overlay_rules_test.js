@@ -218,5 +218,83 @@ r = hit({
 eq("telegram kind picked from list", r.kind, "telegram");
 eq("telegram kind url", r.url, "https://web.telegram.org/k/hls/%7B%22size%22%3A100%7D");
 
+
+// --- items 221-223: overlay menu builder, HLS variants, thumbnails, formatting
+eq("formatBytes MB", t.formatBytes(45 * 1024 * 1024), "45.0 MB");
+eq("formatBytes GB", t.formatBytes(1.5 * 1024 * 1024 * 1024), "1.5 GB");
+eq("formatBitrate Mbps", t.formatBitrate(4800000), "4.8 Mbps");
+eq("formatBitrate Kbps", t.formatBitrate(850000), "850 Kbps");
+eq("estimateStreamBytes", t.estimateStreamBytes(4000000, 60), 30000000);
+
+{
+  // Empty list + blob: src -> 0 items (triggers item 221 10s wait)
+  const items = t.buildOverlayMenuItems({
+    tabUrl: "https://watch.example.com/movie",
+    frameUrl: "https://watch.example.com/movie",
+    videoSrc: "blob:https://watch.example.com/abc",
+    title: "Test Movie",
+    list: [],
+  }, sites.videoPageInfo);
+  eq("blob src with empty list yields 0 items", items.length, 0);
+}
+{
+  // HLS master with 2 muxed variants + duration + poster thumbnail
+  const items = t.buildOverlayMenuItems({
+    tabUrl: "https://watch.example.com/movie",
+    frameUrl: "https://watch.example.com/movie",
+    videoSrc: "blob:https://watch.example.com/abc",
+    title: "Sample Film",
+    thumbnail: "https://cdn.example.com/poster.jpg",
+    duration: 120,
+    list: [{
+      url: "https://cdn.example.com/hls/master.m3u8",
+      kind: "hls",
+      title: "Sample Film",
+      frame: "https://watch.example.com/movie",
+      variants: [
+        { url: "https://cdn.example.com/hls/1080.m3u8", width: 1920, height: 1080, bandwidth: 4800000, label: "1080p", separateAudio: false },
+        { url: "https://cdn.example.com/hls/720.m3u8", width: 1280, height: 720, bandwidth: 2400000, label: "720p", separateAudio: false },
+      ],
+    }],
+  }, sites.videoPageInfo);
+  eq("HLS master expands to 2 menu items", items.length, 2);
+  eq("first variant 1080p", items[0].quality, "1080p");
+  eq("first variant sendUrl is variant url", items[0].sendUrl, "https://cdn.example.com/hls/1080.m3u8");
+  eq("first variant masterUrl preserved", items[0].masterUrl, "https://cdn.example.com/hls/master.m3u8");
+  ok("first variant meta has approx size and bitrate", items[0].meta.includes("~") && items[0].meta.includes("Mbps"));
+  eq("thumbnail carried through", items[0].thumbnail, "https://cdn.example.com/poster.jpg");
+  eq("second variant 720p", items[1].quality, "720p");
+}
+{
+  // Separate-audio HLS variant sends masterUrl so audio is preserved
+  const items = t.buildOverlayMenuItems({
+    tabUrl: "https://watch.example.com/movie",
+    frameUrl: "https://watch.example.com/movie",
+    title: "Audio Track Film",
+    list: [{
+      url: "https://cdn.example.com/hls/master.m3u8",
+      kind: "hls",
+      variants: [
+        { url: "https://cdn.example.com/hls/1080v.m3u8", width: 1920, height: 1080, bandwidth: 4000000, label: "1080p", separateAudio: true },
+      ],
+    }],
+  }, sites.videoPageInfo);
+  eq("separateAudio sends masterUrl", items[0].sendUrl, "https://cdn.example.com/hls/master.m3u8");
+}
+{
+  // Page-flow site (YouTube) returns page entry only
+  const items = t.buildOverlayMenuItems({
+    tabUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    frameUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    title: "Rick Astley",
+    thumbnail: "javascript:alert(1)",
+    list: [{ url: "https://rr1.googlevideo.com/videoplayback", kind: "file" }],
+  }, sites.videoPageInfo);
+  eq("YouTube returns single page item", items.length, 1);
+  eq("YouTube kind is page", items[0].kind, "page");
+  eq("YouTube meta says Choose quality in BDDM", items[0].meta, "Choose quality in BDDM");
+  eq("unsafe thumbnail stripped", items[0].thumbnail, "");
+}
+
 if (failed) { console.error(failed + " failed"); process.exit(1); }
 console.log("ok");

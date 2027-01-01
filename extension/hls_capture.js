@@ -198,6 +198,81 @@
     return filter;
   }
 
+
+  // Item 222: parse #EXT-X-STREAM-INF variants from an HLS master playlist so
+  // the overlay menu and popup can list each quality with resolution & bitrate.
+  function parseHlsAttrs(raw) {
+    const out = Object.create(null);
+    const re = /([A-Z0-9-]+)=("([^"]*)"|([^,]*))/gi;
+    let m;
+    while ((m = re.exec(raw))) {
+      out[m[1].toUpperCase()] = m[3] !== undefined ? m[3] : (m[4] || "").trim();
+    }
+    return out;
+  }
+
+  function parseHlsVariants(base, text) {
+    const body = playlistText(text);
+    if (!body || !/#EXT-X-STREAM-INF/i.test(body)) return [];
+    const lines = body.split(/\r?\n/);
+    const audioGroups = new Set();
+    for (const raw of lines) {
+      const s = raw.trim();
+      if (/^#EXT-X-MEDIA:/i.test(s)) {
+        const attrs = parseHlsAttrs(s.slice("#EXT-X-MEDIA:".length));
+        if ((attrs.TYPE || "").toUpperCase() === "AUDIO" && attrs["GROUP-ID"] && attrs.URI) {
+          audioGroups.add(attrs["GROUP-ID"]);
+        }
+      }
+    }
+    const byUrl = new Map();
+    let pending = null;
+    for (const raw of lines) {
+      const s = raw.trim();
+      if (!s) continue;
+      if (/^#EXT-X-STREAM-INF:/i.test(s)) {
+        pending = parseHlsAttrs(s.slice("#EXT-X-STREAM-INF:".length));
+        continue;
+      }
+      if (s.startsWith("#")) {
+        if (/^#EXT-X-/i.test(s) && !/^#EXT-X-STREAM-INF:/i.test(s)) {
+          // Keep pending across comments/non-stream tags if any
+        }
+        continue;
+      }
+      if (!pending) continue;
+      let resolved = "";
+      try { resolved = new URL(s, base).href; } catch (e) { pending = null; continue; }
+      let width = 0, height = 0;
+      if (pending.RESOLUTION) {
+        const rm = /^(\d+)x(\d+)$/i.exec(pending.RESOLUTION);
+        if (rm) { width = parseInt(rm[1], 10) || 0; height = parseInt(rm[2], 10) || 0; }
+      }
+      const avgBw = parseInt(pending["AVERAGE-BANDWIDTH"] || "", 10) || 0;
+      const bw = parseInt(pending.BANDWIDTH || "", 10) || 0;
+      const bandwidth = avgBw || bw || 0;
+      const audioGroup = pending.AUDIO || "";
+      const separateAudio = !!(audioGroup && audioGroups.has(audioGroup));
+      const label = height ? (height + "p") : (pending.NAME || "");
+      const item = {
+        url: resolved,
+        width,
+        height,
+        bandwidth,
+        label,
+        separateAudio,
+      };
+      const prev = byUrl.get(resolved);
+      if (!prev || item.height > prev.height || item.bandwidth > prev.bandwidth) {
+        byUrl.set(resolved, item);
+      }
+      pending = null;
+    }
+    const list = Array.from(byUrl.values());
+    list.sort((a, b) => (b.height - a.height) || (b.bandwidth - a.bandwidth));
+    return list;
+  }
+
   function contextMenuAction(pageUrl, detectedKind) {
     if (videoPageInfo(pageUrl)) return "page";
     if (detectedKind === "hls" || detectedKind === "dash" || detectedKind === "file") return "stream";
@@ -229,6 +304,7 @@
     shouldFilterDisguisedPlaylist,
     decodeChunks,
     attachPlaylistFilter,
+    parseHlsVariants,
     contextMenuAction,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

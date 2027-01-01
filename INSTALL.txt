@@ -1,4 +1,4 @@
-BDDM 1.7.2 - installing on a Windows computer
+BDDM 1.7.3 - installing on a Windows computer
 =============================================
 
 1. Install BDDM
@@ -92,7 +92,24 @@ Firefox
     extension\manifests\base.json before signing.
 
 
-3. What is new in 1.7.2
+3. What is new in 1.7.3
+--------------------
+- Extension overlay wait for m3u8/HLS streams (Item 221): clicking Download
+  with BDDM before a stream loads now shows "Finding video..." and waits up to
+  10 seconds for the stream to appear without auto-playing or touching the
+  player.
+- IDM-style overlay video & quality menu (Item 222): clicking the on-video
+  button opens a modern menu listing every video and HLS quality found for the
+  tab (with resolution and approximate size/bitrate), updating live.
+- Video thumbnails in the menu (Item 223): each entry shows a thumbnail from
+  the video poster, captured frame, or page preview image (with a clean icon
+  fallback).
+- PC & extension UI/UX polish (Item 224): refreshed the extension overlay,
+  menu, and toolbar popup in BDDM's sapphire light/dark design system, and
+  polished the PC app's sidebar icons, file-type icons, tray menu icons, and
+  window styling.
+
+What is new in 1.7.2
 --------------------
 - Delete a single file inside a multi-file torrent while keeping the other
   files seeding (Torrent details > Files > trash button on each file, with

@@ -142,6 +142,221 @@
     return { url: "", reason: "none" };
   }
 
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0 || !Number.isFinite(n)) return "";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0, v = n;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return (v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)) + " " + units[i];
+  }
+
+  function formatBitrate(bps) {
+    const n = Number(bps) || 0;
+    if (n <= 0 || !Number.isFinite(n)) return "";
+    if (n >= 1000000) return (n / 1000000).toFixed(1) + " Mbps";
+    if (n >= 1000) return Math.round(n / 1000) + " Kbps";
+    return Math.round(n) + " bps";
+  }
+
+  function estimateStreamBytes(bandwidth, durationSec) {
+    const bw = Number(bandwidth) || 0;
+    const dur = Number(durationSec) || 0;
+    if (bw <= 0 || !Number.isFinite(dur) || dur <= 0 || dur > 86400 * 7) return 0;
+    return Math.round((bw * dur) / 8);
+  }
+
+  function guessQualityBadge(url, kind) {
+    if (kind === "hls") return "HLS";
+    if (kind === "dash") return "DASH";
+    if (kind === "telegram") return "Telegram";
+    if (kind === "embed") return "Embed";
+    if (kind === "page") return "Video";
+    try {
+      const p = new URL(url).pathname.toLowerCase();
+      const m = /\.(mp4|webm|mkv|mov|m4v|ts|flv|avi|mp3|m4a|ogg)$/.exec(p);
+      if (m) return m[1].toUpperCase();
+    } catch (e) {}
+    return "Video";
+  }
+
+  function shortUrlTitle(u) {
+    try {
+      const x = new URL(u);
+      const seg = decodeURIComponent(x.pathname.split("/").filter(Boolean).pop() || "");
+      if (seg && seg.length > 2) return seg.length > 64 ? seg.slice(0, 61) + "..." : seg;
+      return x.hostname.replace(/^www\./, "");
+    } catch (e) {
+      return String(u || "Video").slice(0, 64);
+    }
+  }
+
+  // Item 222 & 223: build the IDM-style menu list for the overlay button.
+  // Lists every video/stream found for the tab, expanding HLS master variants
+  // with resolution and approximate size/bitrate where available.
+  function buildOverlayMenuItems(input, isVideoPage) {
+    const info = typeof isVideoPage === "function" ? isVideoPage
+      : (typeof videoPageInfo === "function" ? videoPageInfo : function () { return false; });
+    const tabUrl = (input && input.tabUrl) || "";
+    const frameUrl = (input && input.frameUrl) || "";
+    const canonicalUrl = (input && input.canonicalUrl) || "";
+    const nearbyUrl = (input && input.nearbyUrl) || "";
+    const videoSrc = (input && input.videoSrc) || "";
+    const baseTitle = String((input && input.title) || "").trim();
+    const fallbackThumb = safeThumbnail(input && input.thumbnail);
+    const duration = Number(input && input.duration);
+    const list = Array.isArray(input && input.list) ? input.list : [];
+
+    const items = [];
+    const seen = new Set();
+    function pushItem(it) {
+      const key = (it.sendUrl || it.url) + "|" + (it.quality || "") + "|" + (it.kind || "");
+      if (seen.has(key)) return;
+      seen.add(key);
+      it.id = "m" + items.length;
+      it.thumbnail = safeThumbnail(it.thumbnail) || fallbackThumb;
+      items.push(it);
+    }
+
+    // 1. Page-flow sites (YouTube, Vimeo, TikTok, Instagram, Facebook, ...)
+    const pageCandidates = [frameUrl, tabUrl, canonicalUrl, nearbyUrl];
+    let matchedPageUrl = "";
+    for (const u of pageCandidates) {
+      if (u && info(u)) {
+        matchedPageUrl = u;
+        let siteLabel = "Video";
+        try {
+          const h = new URL(u).hostname.replace(/^(www|m|mobile)\./i, "");
+          siteLabel = h.split(".")[0];
+          siteLabel = siteLabel.charAt(0).toUpperCase() + siteLabel.slice(1);
+        } catch (e) {}
+        pushItem({
+          url: u,
+          sendUrl: u,
+          kind: "page",
+          title: baseTitle || shortUrlTitle(u),
+          quality: siteLabel,
+          meta: "Choose quality in BDDM",
+          sizeBytes: 0,
+          bandwidth: 0,
+          height: 0,
+          encrypted: false,
+          separateAudio: false,
+          frame: frameUrl,
+          masterUrl: "",
+          thumbnail: fallbackThumb,
+        });
+        break;
+      }
+    }
+
+    // Page-flow sites (YouTube, Vimeo, TikTok, Instagram, Facebook, ...) use
+    // BDDM's quality window for the page URL rather than raw media fragments.
+    if (matchedPageUrl) return items;
+
+    // 2. Streams and files detected on this tab
+    for (const v of list) {
+      if (!v || !v.url) continue;
+      if (v.kind === "page") {
+        if (v.url === matchedPageUrl) continue;
+        pushItem({
+          url: v.url,
+          sendUrl: v.url,
+          kind: "page",
+          title: v.title || baseTitle || shortUrlTitle(v.url),
+          quality: "Video",
+          meta: "Choose quality in BDDM",
+          sizeBytes: 0,
+          bandwidth: 0,
+          height: 0,
+          encrypted: false,
+          separateAudio: false,
+          frame: v.frame || frameUrl,
+          masterUrl: "",
+          thumbnail: v.thumbnail || fallbackThumb,
+        });
+        continue;
+      }
+      if (v.kind === "hls" && Array.isArray(v.variants) && v.variants.length > 0) {
+        const vTitle = v.title || baseTitle || shortUrlTitle(v.url);
+        for (const vr of v.variants) {
+          if (!vr || !vr.url) continue;
+          const estBytes = estimateStreamBytes(vr.bandwidth, duration);
+          const parts = [];
+          if (estBytes > 0) parts.push("~" + formatBytes(estBytes));
+          if (vr.bandwidth > 0) parts.push(formatBitrate(vr.bandwidth));
+          if (vr.separateAudio) parts.push("HLS · Audio merged in BDDM");
+          else if (!parts.length) parts.push("HLS stream");
+          if (v.encrypted) parts.push("Encrypted");
+          pushItem({
+            url: vr.url,
+            // Separate audio track: send master URL so BDDM merges audio + video cleanly.
+            sendUrl: vr.separateAudio ? v.url : vr.url,
+            kind: "hls",
+            title: vTitle,
+            quality: vr.label || (vr.height ? vr.height + "p" : "HLS"),
+            meta: parts.join(" · "),
+            sizeBytes: estBytes,
+            bandwidth: vr.bandwidth || 0,
+            height: vr.height || 0,
+            encrypted: !!v.encrypted,
+            separateAudio: !!vr.separateAudio,
+            frame: v.frame || frameUrl,
+            masterUrl: v.url,
+            thumbnail: v.thumbnail || fallbackThumb,
+          });
+        }
+        continue;
+      }
+      const sizeBytes = Number(v.size) || 0;
+      const parts = [];
+      if (sizeBytes > 0) parts.push(formatBytes(sizeBytes));
+      if (v.label) parts.push(v.label);
+      else parts.push(v.kind === "hls" ? "HLS stream" : v.kind === "dash" ? "DASH stream" : "Video file");
+      pushItem({
+        url: v.url,
+        sendUrl: v.url,
+        kind: v.kind || "file",
+        title: v.title || baseTitle || shortUrlTitle(v.url),
+        quality: guessQualityBadge(v.url, v.kind),
+        meta: parts.join(" · "),
+        sizeBytes,
+        bandwidth: 0,
+        height: 0,
+        encrypted: !!v.encrypted,
+        separateAudio: false,
+        frame: v.frame || frameUrl,
+        masterUrl: "",
+        thumbnail: v.thumbnail || fallbackThumb,
+      });
+    }
+
+    // 3. Direct http(s) <video> src if not already listed
+    if (videoSrc && isHttpUrl(videoSrc) && !isBlobOrMediaSrc(videoSrc)) {
+      if (!items.some((x) => x.url === videoSrc || x.sendUrl === videoSrc)) {
+        pushItem({
+          url: videoSrc,
+          sendUrl: videoSrc,
+          kind: "file",
+          title: baseTitle || shortUrlTitle(videoSrc),
+          quality: guessQualityBadge(videoSrc, "file"),
+          meta: "Direct video",
+          sizeBytes: 0,
+          bandwidth: 0,
+          height: 0,
+          encrypted: false,
+          separateAudio: false,
+          frame: frameUrl,
+          masterUrl: "",
+          thumbnail: fallbackThumb,
+        });
+      }
+    }
+
+    return items;
+  }
+
   function safeThumbnail(raw, maxLen) {
     const s = String(raw || "").trim();
     const cap = maxLen || 512 * 1024;
@@ -197,6 +412,10 @@
     isHttpUrl,
     isBlobOrMediaSrc,
     overlayClickTarget,
+    formatBytes,
+    formatBitrate,
+    estimateStreamBytes,
+    buildOverlayMenuItems,
     safeThumbnail,
     instagramStoryPage,
     dismissPageKey,

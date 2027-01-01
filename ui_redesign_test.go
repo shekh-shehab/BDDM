@@ -677,7 +677,7 @@ func TestExtensionPopupRedesign(t *testing.T) {
 		t.Error("popup help should not tell Windows users to run go")
 	}
 	for _, want := range []string{
-		"prefers-color-scheme: dark", "--accent: #2f6fed", "--page: #14161a",
+		"prefers-color-scheme: dark", "--accent: #3b6cf5", "--page: #0c0f16",
 		".chip", "border-radius: 999px", "300px",
 	} {
 		if !strings.Contains(css, want) {

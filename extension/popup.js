@@ -148,28 +148,52 @@ async function loadVideos() {
     sub.className = "hint";
     sub.textContent = videoSub(v);
     text.append(t, sub);
-    const b = document.createElement("button");
-    b.className = "small primary";
-    b.textContent = "Download with BDDM";
-    b.onclick = async () => {
-      b.disabled = true;
-      b.textContent = "Sending...";
-      const res = await api.runtime.sendMessage({ type: "sendVideo", tabId: tab.id, url: v.url, title: v.kind === "page" ? v.title : "" }).catch((e) => ({ ok: false, error: e.message }));
+    async function triggerSend(sendUrl, btnEl, opts) {
+      const origText = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = "Sending...";
+      const res = await api.runtime.sendMessage({
+        type: "sendVideo",
+        tabId: tab.id,
+        url: sendUrl,
+        title: v.kind === "page" ? v.title : (v.title || ""),
+        masterUrl: opts && opts.masterUrl ? opts.masterUrl : "",
+        itemKind: opts && opts.itemKind ? opts.itemKind : "",
+      }).catch((e) => ({ ok: false, error: e.message }));
       if (res && res.ok) {
-        b.textContent = "Sent";
+        btnEl.textContent = "Sent";
         $("videoMsg").className = "help ok";
         $("videoMsg").textContent = res.stream ? "Download started in BDDM." : "Choose the quality in the BDDM window.";
         setStatus(true);
         setTimeout(() => window.close(), 1200);
       } else {
-        b.disabled = false;
-        b.textContent = "Download with BDDM";
+        btnEl.disabled = false;
+        btnEl.textContent = origText;
         $("videoMsg").className = "help";
         $("videoMsg").textContent = (res && res.error) || "BDDM could not add this video.";
       }
       $("videoMsg").hidden = false;
-    };
-    li.append(text, b);
+    }
+    li.append(text);
+    if (v.kind === "hls" && Array.isArray(v.variants) && v.variants.length > 0) {
+      const chips = document.createElement("div");
+      chips.className = "vchips";
+      for (const vr of v.variants.slice(0, 6)) {
+        const c = document.createElement("button");
+        c.type = "button";
+        c.className = "chip";
+        const bw = vr.bandwidth ? (vr.bandwidth >= 1e6 ? (vr.bandwidth / 1e6).toFixed(1) + " Mbps" : Math.round(vr.bandwidth / 1e3) + " Kbps") : "";
+        c.textContent = (vr.label || (vr.height ? vr.height + "p" : "HLS")) + (bw ? " · " + bw : "");
+        c.onclick = () => triggerSend(vr.separateAudio ? v.url : vr.url, c, { masterUrl: v.url, itemKind: "hls" });
+        chips.append(c);
+      }
+      li.append(chips);
+    }
+    const b = document.createElement("button");
+    b.className = "small primary";
+    b.textContent = "Download with BDDM";
+    b.onclick = () => triggerSend(v.url, b, { itemKind: v.kind });
+    li.append(b);
     ul.append(li);
   }
 }

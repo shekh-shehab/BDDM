@@ -147,6 +147,44 @@ eq("playlistText strips prefix", t.playlistText("xxxx#EXTM3U\n#EXTINF"), "#EXTM3
 eq("forbidden playlist detected", t.isForbiddenPlaylist("#EXTM3U\n#EXT-X-ERROR:forbidden\n"), true);
 eq("originFromURL", t.originFromURL("https://qmr7cm.movielinkbd.at/p/x?y=1"), "https://qmr7cm.movielinkbd.at");
 
+
+// --- item 222: parseHlsVariants
+{
+  const master = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:3",
+    "#EXT-X-STREAM-INF:BANDWIDTH=1400000,RESOLUTION=854x480",
+    "low/index.m3u8",
+    "#EXT-X-STREAM-INF:BANDWIDTH=5200000,AVERAGE-BANDWIDTH=4800000,RESOLUTION=1920x1080",
+    "high/index.m3u8",
+    "#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720",
+    "mid/index.m3u8",
+  ].join("\n");
+  const vars = t.parseHlsVariants("https://cdn.example.com/v/master.m3u8", master);
+  eq("parseHlsVariants count", vars.length, 3);
+  eq("parseHlsVariants sorted highest first", vars[0].label, "1080p");
+  eq("parseHlsVariants 1080p url", vars[0].url, "https://cdn.example.com/v/high/index.m3u8");
+  eq("parseHlsVariants prefers AVERAGE-BANDWIDTH", vars[0].bandwidth, 4800000);
+  eq("parseHlsVariants muxed separateAudio false", vars[0].separateAudio, false);
+  eq("parseHlsVariants 720p second", vars[1].label, "720p");
+  eq("parseHlsVariants 480p third", vars[2].label, "480p");
+}
+{
+  const sepAudio = [
+    "#EXTM3U",
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",URI="audio.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080,AUDIO="aud"',
+    "video1080.m3u8",
+  ].join("\n");
+  const vars = t.parseHlsVariants("https://cdn.example.com/p/master.m3u8", sepAudio);
+  eq("separateAudio detected", vars.length, 1);
+  eq("separateAudio true", vars[0].separateAudio, true);
+}
+{
+  const media = "#EXTM3U\n#EXTINF:6.0,\nseg0.ts\n";
+  eq("media playlist has 0 variants", t.parseHlsVariants("https://cdn.example.com/index.m3u8", media).length, 0);
+}
+
 if (failed) {
   console.error(failed + " failed");
   process.exit(1);
